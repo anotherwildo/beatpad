@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "beatpad"
+version = "0.1.0"
+description = "A 16-step drum machine for the Akai MPD218 on Linux."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["alsa-midi>=1.0", "PySide6>=6.5", "numpy", "sounddevice"]
+urls = { Homepage = "https://williammaitland.net/apps.html#beatpad", Source = "https://github.com/anotherwildo/beatpad" }
+
+[project.gui-scripts]
+beatpad = "beatpad.gui:main"
+
+[tool.setuptools]
+packages = ["beatpad"]
+
+[tool.setuptools.package-data]
+beatpad = ["icons/*.svg"]

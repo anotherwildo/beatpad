@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BeatPad
+GenericName=Drum Machine
+Comment=16-step drum machine for the Akai MPD218
+Exec=beatpad
+Icon=beatpad
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Sequencer;Qt;
+Keywords=drum machine;beat;sequencer;mpd218;akai;808;pads;
+StartupWMClass=beatpad
