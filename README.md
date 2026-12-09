@@ -1,32 +1,74 @@
 # BeatPad
 
-A 16-step drum machine for the **Akai MPD218** on Linux. It's built with Qt
-for Fedora with KDE Plasma and works on any Linux desktop.
+A drum machine for the **Akai MPD218** on Linux. It's built with Qt for
+Fedora with KDE Plasma and works on any Linux desktop.
 
 ![BeatPad](docs/screenshot.png)
 
 ## What it does
 
-- **16 built-in sounds:** kick, snare, clap, rim, hats, toms, crash, ride,
-  cowbell, clave, shaker and congas. They're made by the app itself, so
-  nothing extra needs downloading.
+### Sounds
+
+- **Five built-in kits**, picked from the **Kit** menu:
+  - **BeatPad**: kick, snare, clap, rim, hats, toms, crash, ride, cowbell,
+    clave, shaker and congas.
+  - **TR-808 style**: booming kick, snappy snare, clap, the six-oscillator
+    hats and cymbal, cowbell, clave, maracas and congas.
+  - **TR-909 style**: punchy swept kick, noisy snare and clap, and gritty
+    6-bit-style hats, crash and ride.
+  - **CR-78 style**: soft kick and snare, guiro, bongos, metal beat,
+    tambourine and the rest of the 70s preset-rhythm sound.
+  - **LinnDrum style**: acoustic drums with the 8-bit, 28 kHz grain of an
+    early sampling drum machine.
+- **Modeled the way the originals worked.** The machine kits aren't samples:
+  each sound is built the way the original circuit made it. The 808's drums
+  are resonators "pinged" by a pulse, and its hats come from six square-wave
+  oscillators. The app makes them itself, so nothing needs downloading.
+- **Your own kits:** set up the sounds how you like, then use
+  **Kit → Save kit as…**. Saved kits keep each sound's sample, tuning, decay,
+  pan, choke group and MIDI note.
 - **Your own samples:** load a WAV onto any pad.
 - **Shape each sound:** level, tune (±12 semitones), decay and pan for every
   sound. The closed hat cuts off the open hat, and you can set your own
   choke groups.
-- **Patterns:** 16 patterns of 16, 32, 48 or 64 steps. Each step can be
-  soft, normal or accented.
-- **Swing and tempo:** swing from straight up to a heavy shuffle, with tap
-  tempo.
+
+### Patterns
+
+- **64 patterns** in four banks, **A–D**, of 16 each. Each pattern can be
+  16, 32, 48 or 64 steps, and each step can be soft, normal or accented.
+- **Pattern tools:** copy, paste, clear, double the length, and move every
+  step earlier or later.
+- **Fills:** give any pattern a fill pattern. Hold **Fill** (or the **F**
+  key, or pad 15 in Bank C) and the fill plays from the next bar until you
+  let go. Tap it for a one-bar fill. **Make fill** copies the pattern into a
+  free slot as a starting point.
 - **Pattern switching:** a new pattern takes over at the end of the bar,
   like on a hardware drum machine.
-- **Song mode:** chain patterns, for example `1 1 2 3`.
+- **Song mode:** chain patterns, for example `A1 A1 A2 B1`.
+
+### The sequencer
+
+- **Accent row**, like on an 808 or 909: steps marked there play louder on
+  every sound. Set how much louder with the **Accent** slider.
+- **Per-step settings:** Ctrl-click a step to set its
+  - **chance**: how often it plays, for beats that change as they go
+  - **ratchet**: 2, 3 or 4 quick hits inside the step, for rolls
+  - **flam**: a soft grace hit just before, like a 909's flam
+  - **tune** and **decay** for that step only
+
+  Small marks on a step show what's set. Hover over it to see the details.
+- **Track length:** each sound can loop at its own length, for example a
+  3-step hat against a 16-step kick, for polyrhythms. Set it under
+  **Sound → Track length**.
+- **Swing and tempo:** swing from straight up to a heavy shuffle, with tap
+  tempo.
 - **Live recording:** play the pads while it runs, and the hits snap to the
   nearest step.
 - **WAV export** of a pattern or a whole song.
 - **MIDI out:** sends every hit as a General MIDI drum note, so BeatPad can
   also play other drum machines or a DAW. Connect it with MIDI Bridge.
 - **Autosave:** your work is saved every 30 seconds and when you quit.
+  Projects from BeatPad 0.1 open as they were, in bank A.
 - Dark, light or follow-system theme.
 
 ## The MPD218
@@ -38,7 +80,17 @@ factory preset 1.
 |---|---|
 | **A: play** | Each pad plays its sound (pad 1 is bottom-left). The last pad you hit is the selected sound. |
 | **B: step edit** | Pads 1–16 are steps 1–16 for the selected sound. Hit one to add or remove that step. |
-| **C: patterns** | Pads 1–12 pick a pattern. 13 play/stop · 14 record · 15 clear the selected sound · 16 tap tempo. |
+| **C: patterns** | Pads 1–12 pick patterns 1–12 of the current pattern bank. 13 play/stop · 14 record · 15 fill (hold) · 16 tap tempo, or hold it as Shift. |
+
+Hold pad 16 in Bank C as **Shift** and hit:
+
+| Shift + | Does |
+|---|---|
+| Pads 1–4 | Pattern bank A, B, C or D |
+| Pad 5 / 6 | Copy / paste the pattern |
+| Pad 7 | Clear the selected sound from the pattern |
+| Pad 8 | Double the pattern's length |
+| Pads 9–12 | Patterns 13–16 of the bank |
 
 The knobs control the selected sound and the overall settings:
 
@@ -57,9 +109,15 @@ and CCs in **Settings → MPD218 & MIDI**.
 - Click a step to add or remove it.
 - **Shift-click** a step for an accent.
 - **Right-click** a step to cycle soft, normal and accent.
+- **Ctrl-click** (or middle-click) a step for its chance, ratchet, flam, tune
+  and decay.
+- Click the **Accent** row to accent a whole step.
 - Click a sound's name to select it and hear it.
 - **M** mutes a sound and **S** solos it.
-- **Space** plays and stops, **R** records and **T** taps the tempo.
+- **Space** plays and stops, **R** records, **T** taps the tempo and holding
+  **F** plays the fill.
+- The **Pattern** menu has the pattern tools with shortcuts: Ctrl+Shift+C /
+  Ctrl+Shift+V copy and paste, Ctrl+D doubles, Ctrl+← / Ctrl+→ move the steps.
 
 ## Install (Fedora)
 
@@ -67,18 +125,20 @@ and CCs in **Settings → MPD218 & MIDI**.
 ./install.sh
 ```
 
-The script installs PySide6, numpy and PortAudio with `dnf` and adds
+The script installs PySide6, numpy, SciPy and PortAudio with `dnf` and adds
 **BeatPad** to your applications menu. To remove it, run `./uninstall.sh`.
 
 To run it from the source folder without installing:
 
 ```bash
-sudo dnf install python3-pyside6 python3-numpy portaudio
+sudo dnf install python3-pyside6 python3-numpy python3-scipy portaudio
 pip install --user alsa-midi sounddevice
 python3 -m beatpad
 ```
 
-Sound goes through PipeWire, with about 5–10 ms of latency.
+Sound goes through PipeWire, with about 5–10 ms of latency. SciPy is
+optional: without it the machine kits take a second or two longer the first
+time you load each one. After that, they're kept in `~/.local/share/beatpad`.
 
 ## Development
 
@@ -88,7 +148,9 @@ pip install pytest && python3 -m pytest
 
 - `beatpad/engine.py`: the sequencer and mixer, timed to the sample in the
   audio callback
-- `beatpad/sounds.py`: the built-in sounds and WAV loading
+- `beatpad/sounds.py`: the BeatPad kit's sounds and WAV loading
+- `beatpad/analog.py`: the analog-modeled machine sounds
+- `beatpad/kits.py`: the machine kits and saving your own
 - `beatpad/controller.py`: what the MPD218's pads and knobs do
 - `beatpad/gui.py`: the interface
 

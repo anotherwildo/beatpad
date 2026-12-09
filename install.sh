@@ -8,7 +8,7 @@ APPDIR="$PREFIX/share/beatpad"
 VENV="$APPDIR/venv"
 
 echo "==> Installing system packages (needs sudo)…"
-sudo dnf install -y python3 python3-pip python3-pyside6 python3-numpy portaudio alsa-lib
+sudo dnf install -y python3 python3-pip python3-pyside6 python3-numpy python3-scipy portaudio alsa-lib
 
 echo "==> Creating app environment in $VENV"
 mkdir -p "$APPDIR"
