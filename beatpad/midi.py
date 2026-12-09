@@ -13,8 +13,8 @@ HINTS = ("mpd218", "mpd 218", "mpd2")
 
 
 class Midi:
-    def __init__(self, on_note, on_cc):
-        self.on_note, self.on_cc = on_note, on_cc
+    def __init__(self, on_note, on_cc, on_note_off=None):
+        self.on_note, self.on_cc, self.on_note_off = on_note, on_cc, on_note_off
         self.client = SequencerClient(APP_NAME)
         t = PortType.MIDI_GENERIC | PortType.APPLICATION
         self.inp = self.client.create_port("pads in", PortCaps.WRITE | PortCaps.SUBS_WRITE, t)
@@ -75,5 +75,8 @@ class Midi:
             name = type(ev).__name__
             if name == "NoteOnEvent" and ev.velocity > 0:
                 self.on_note(ev.note, ev.velocity)
+            elif name in ("NoteOffEvent", "NoteOnEvent"):   # note-on at 0 = note-off
+                if self.on_note_off:
+                    self.on_note_off(ev.note)
             elif name == "ControlChangeEvent":
                 self.on_cc(ev.param, ev.value)

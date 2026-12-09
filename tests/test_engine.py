@@ -13,9 +13,9 @@ def onsets(e: Engine, frames: int, block: int = 256):
     found = []
     orig = e._trigger
 
-    def spy(i, vel, offset):
+    def spy(i, vel, offset, *rest):
         found.append((i, pos + offset, vel))
-        orig(i, vel, offset)
+        orig(i, vel, offset, *rest)
     e._trigger = spy
     pos = 0
     while pos < frames:
