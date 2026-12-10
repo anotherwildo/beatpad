@@ -71,6 +71,12 @@ Fedora with KDE Plasma and works on any Linux desktop.
   Projects from BeatPad 0.1 open as they were, in bank A.
 - Dark, light or follow-system theme.
 
+## In Bitwig (plugin)
+
+BeatPad is also a **CLAP and VST3 plugin**, so you can use it inside Bitwig
+Studio, locked to Bitwig's tempo and transport, with the same sounds, patterns
+and MPD218 layout. See [plugin/README.md](plugin/README.md).
+
 ## The MPD218
 
 Switch banks with the MPD218's **Pad Bank** button. This works with the

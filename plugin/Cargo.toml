@@ -1,0 +1,34 @@
+[workspace]
+members = ["xtask"]
+resolver = "2"
+
+[package]
+name = "beatpad_plugin"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "BeatPad drum machine as a CLAP and VST3 plugin"
+
+[features]
+standalone = ["nih_plug/standalone"]
+
+[[bin]]
+name = "beatpad-standalone"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["vst3"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+parking_lot = "0.12"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
