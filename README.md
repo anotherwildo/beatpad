@@ -125,13 +125,13 @@ and CCs in **Settings → MPD218 & MIDI**.
 - The **Pattern** menu has the pattern tools with shortcuts: Ctrl+Shift+C /
   Ctrl+Shift+V copy and paste, Ctrl+D doubles, Ctrl+← / Ctrl+→ move the steps.
 
-## Install (Fedora)
+## Install from the download (Fedora, Debian/Ubuntu or Arch)
 
 ```bash
 ./install.sh
 ```
 
-The script installs PySide6, numpy, SciPy and PortAudio with `dnf` and adds
+The script installs PySide6, numpy, SciPy and PortAudio with your package manager (dnf, apt or pacman) and adds
 **BeatPad** to your applications menu. To remove it, run `./uninstall.sh`.
 
 To run it from the source folder without installing:
@@ -163,6 +163,22 @@ pip install pytest && python3 -m pytest
 ## License
 
 MIT
+
+## Install on Debian, Ubuntu or Arch
+
+**Debian 13 and Ubuntu 26.04:** add the apt repository once, then install as usual. Updates come with `sudo apt upgrade`.
+
+```bash
+sudo curl -fsSLo /etc/apt/keyrings/wildo-apps.gpg https://anotherwildo.github.io/packages/wildo-apps.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/wildo-apps.sources https://anotherwildo.github.io/packages/wildo-apps.sources
+sudo apt update
+sudo apt install beatpad beatpad-plugin
+```
+
+**Arch Linux:** from the AUR, for example `yay -S beatpad beatpad-plugin`.
+
+These packages are built from this repository's release tags by
+[anotherwildo/packages](https://github.com/anotherwildo/packages).
 
 ## Install from Copr (Fedora)
 
