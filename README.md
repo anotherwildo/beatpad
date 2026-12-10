@@ -157,3 +157,26 @@ pip install pytest && python3 -m pytest
 ## License
 
 MIT
+
+## Install from Copr (Fedora)
+
+```bash
+sudo dnf copr enable anotherwildo/apps
+sudo dnf install beatpad
+```
+
+New versions then arrive with your normal `sudo dnf upgrade` (or in Discover). If you
+installed BeatPad earlier with `install.sh`, run `./uninstall.sh` first so the old copy
+doesn't shadow the packaged one.
+
+## Publishing a release
+
+1. Bump `version` in `pyproject.toml` and add an entry to `%changelog` in
+   `packaging/beatpad.spec`.
+2. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+
+The **Copr release** workflow checks the tag matches `pyproject.toml` and starts a build in
+the `anotherwildo/apps` Copr project. The **RPM build** workflow test-builds and installs
+the package on every push. It needs the repository secret `COPR_CONFIG` (your token from
+<https://copr.fedorainfracloud.org/api/>) and the repository variable `COPR_PROJECT` set to
+`anotherwildo/apps`.
