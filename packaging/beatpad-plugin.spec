@@ -44,7 +44,9 @@ cargo build --release --offline --frozen --lib
 %install
 install -Dpm 0755 plugin/target/release/libbeatpad_plugin.so \
     %{buildroot}%{_prefix}/lib/clap/BeatPad.clap
-install -Dpm 0755 plugin/target/release/libbeatpad_plugin.so \
+# The VST3 is the same library, so link to it rather than install it twice.
+mkdir -p %{buildroot}%{_prefix}/lib/vst3/BeatPad.vst3/Contents/x86_64-linux
+ln -s ../../../../clap/BeatPad.clap \
     %{buildroot}%{_prefix}/lib/vst3/BeatPad.vst3/Contents/x86_64-linux/BeatPad.so
 
 %check
