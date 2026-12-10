@@ -71,6 +71,12 @@ Fedora with KDE Plasma and works on any Linux desktop.
   Projects from BeatPad 0.1 open as they were, in bank A.
 - Dark, light or follow-system theme.
 
+## In Bitwig (plugin)
+
+BeatPad is also a **CLAP and VST3 plugin**, so you can use it inside Bitwig
+Studio, locked to Bitwig's tempo and transport, with the same sounds, patterns
+and MPD218 layout. See [plugin/README.md](plugin/README.md).
+
 ## The MPD218
 
 Switch banks with the MPD218's **Pad Bank** button. This works with the
@@ -162,7 +168,8 @@ MIT
 
 ```bash
 sudo dnf copr enable anotherwildo/apps
-sudo dnf install beatpad
+sudo dnf install beatpad           # the app
+sudo dnf install beatpad-plugin    # the CLAP/VST3 plugin for Bitwig
 ```
 
 New versions then arrive with your normal `sudo dnf upgrade` (or in Discover). If you
@@ -170,6 +177,12 @@ installed BeatPad earlier with `install.sh`, run `./uninstall.sh` first so the o
 doesn't shadow the packaged one.
 
 ## Publishing a release
+
+**The plugin** is released separately: bump `version` in `plugin/Cargo.toml`, add a
+`%changelog` entry in `packaging/beatpad-plugin.spec`, then
+`git tag plugin-vX.Y.Z && git push origin main plugin-vX.Y.Z`.
+
+**The app:**
 
 1. Bump `version` in `pyproject.toml` and add an entry to `%changelog` in
    `packaging/beatpad.spec`.
