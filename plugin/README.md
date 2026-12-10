@@ -9,6 +9,17 @@ also opens and saves the app's project files, and the two share saved kits.
 
 ## Install
 
+On Fedora, from the same Copr as the app (updates come with `dnf upgrade`):
+
+```
+sudo dnf copr enable anotherwildo/apps
+sudo dnf install beatpad-plugin
+```
+
+That installs `/usr/lib/clap/BeatPad.clap` and `/usr/lib/vst3/BeatPad.vst3`.
+If you installed it with `install.sh` before, run `./uninstall.sh` so Bitwig
+doesn't list it twice.
+
 From a release zip, unzip it and run `./install.sh`. From the source, run
 `plugin/install.sh`, which builds it first (needs Rust: `sudo dnf install cargo`).
 

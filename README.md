@@ -168,7 +168,8 @@ MIT
 
 ```bash
 sudo dnf copr enable anotherwildo/apps
-sudo dnf install beatpad
+sudo dnf install beatpad           # the app
+sudo dnf install beatpad-plugin    # the CLAP/VST3 plugin for Bitwig
 ```
 
 New versions then arrive with your normal `sudo dnf upgrade` (or in Discover). If you
@@ -176,6 +177,12 @@ installed BeatPad earlier with `install.sh`, run `./uninstall.sh` first so the o
 doesn't shadow the packaged one.
 
 ## Publishing a release
+
+**The plugin** is released separately: bump `version` in `plugin/Cargo.toml`, add a
+`%changelog` entry in `packaging/beatpad-plugin.spec`, then
+`git tag plugin-vX.Y.Z && git push origin main plugin-vX.Y.Z`.
+
+**The app:**
 
 1. Bump `version` in `pyproject.toml` and add an entry to `%changelog` in
    `packaging/beatpad.spec`.
