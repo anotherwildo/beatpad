@@ -9,14 +9,6 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "BeatPad drum machine as a CLAP and VST3 plugin"
 
-[features]
-standalone = ["nih_plug/standalone"]
-
-[[bin]]
-name = "beatpad-standalone"
-path = "src/main.rs"
-required-features = ["standalone"]
-
 [lib]
 crate-type = ["cdylib", "lib"]
 
