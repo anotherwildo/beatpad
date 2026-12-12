@@ -1,8 +1,11 @@
 """BeatPad – Qt interface."""
 from __future__ import annotations
 
+import json
+import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -537,6 +540,31 @@ class SettingsDialog(QDialog):
         p.theme = self.theme.currentData()
 
 
+# ----------------------------------------------------------- MIDI clock prefs
+def _clock_prefs_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "beatpad" / "clock.json"
+
+
+def load_clock_prefs() -> dict:
+    prefs = {"send": True, "follow": False}
+    try:
+        prefs.update({k: bool(v) for k, v in json.loads(_clock_prefs_path().read_text()).items()
+                      if k in prefs})
+    except (OSError, ValueError):
+        pass
+    return prefs
+
+
+def save_clock_prefs(prefs: dict) -> None:
+    try:
+        p = _clock_prefs_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(prefs))
+    except OSError:
+        pass
+
+
 # ----------------------------------------------------------- main window
 class MainWindow(QMainWindow):
     def __init__(self, project: Project, audio_factory=None, midi_factory=None):
@@ -549,9 +577,15 @@ class MainWindow(QMainWindow):
         self._shown = (-1, -1, False)      # (pattern, bank, in fill) the buttons show
         self.audio = audio_factory(self.engine) if audio_factory else None
         self.midi = None
+        self.clock_prefs = load_clock_prefs()
+        self.engine.follow = self.clock_prefs["follow"]
         if midi_factory:
             try:
-                self.midi = midi_factory(self.ctl.note, self.ctl.cc, self.ctl.note_off)
+                try:
+                    self.midi = midi_factory(self.ctl.note, self.ctl.cc, self.ctl.note_off,
+                                             on_clock=self.engine.clock)
+                except TypeError:
+                    self.midi = midi_factory(self.ctl.note, self.ctl.cc, self.ctl.note_off)
             except Exception as e:  # noqa: BLE001
                 self.midi_error = str(e)
         self.setWindowTitle(APP_NAME)
@@ -566,6 +600,8 @@ class MainWindow(QMainWindow):
         self._scan()
         if self.midi:
             threading.Thread(target=self._midi_out_loop, daemon=True).start()
+            if hasattr(self.midi, "send_clock"):
+                threading.Thread(target=self._clock_out_loop, daemon=True).start()
 
     @property
     def pattern(self):
@@ -854,6 +890,17 @@ class MainWindow(QMainWindow):
         a = QAction("MPD218 && MIDI…", self)
         a.triggered.connect(self.settings)
         s.addAction(a)
+        s.addSeparator()
+        for key, text, tip in (("send", "Send MIDI clock",
+                                "Other apps (like the Ouroboros looper) can follow BeatPad's tempo and play/stop"),
+                               ("follow", "Follow MIDI clock",
+                                "Play and stop with another app's clock (connect it to BeatPad's \"clock in\" port)")):
+            a = QAction(text, self, checkable=True)
+            a.setChecked(self.clock_prefs[key])
+            a.setToolTip(tip)
+            a.toggled.connect(lambda on, k=key: self._toggle_clock(k, on))
+            s.addAction(a)
+        s.setToolTipsVisible(True)
         h = self.menuBar().addMenu("&Help")
         a = QAction("MPD218 pad guide", self)
         a.setShortcut("F1")
@@ -1221,6 +1268,12 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- tick
     def _tick(self):
+        if self.play_btn.isChecked() != self.engine.playing:
+            self._sync_transport()      # started or stopped by the MIDI clock
+        if self.engine.follow and self.engine.ext_bpm and abs(self.bpm.value() - self.engine.ext_bpm) > 0.05:
+            self.bpm.blockSignals(True)
+            self.bpm.setValue(self.engine.ext_bpm)
+            self.bpm.blockSignals(False)
         while not self.ctl.events.empty():
             ev = self.ctl.events.get_nowait()
             kind = ev[0]
@@ -1286,6 +1339,40 @@ class MainWindow(QMainWindow):
             parts.append(f"<span style='color:#27ae60'>● {', '.join(names)}</span>" if names
                          else "<span style='color:#f67400'>○ MPD218 not found</span>")
         self.ctrl_lbl.setText("  ".join(parts))
+
+    def _clock_out_loop(self):
+        """Send MIDI clock (24 per beat) and start/stop while playing, so other
+        apps (like the Ouroboros looper) can follow BeatPad."""
+        was = False
+        nxt = 0.0
+        while True:
+            send = self.clock_prefs["send"] and not self.engine.follow
+            playing = self.engine.playing and send
+            if playing and not was:
+                self.midi.send_clock("start")
+                nxt = time.perf_counter()
+            elif was and not playing:
+                self.midi.send_clock("stop")
+            was = playing
+            if not playing:
+                time.sleep(0.005)
+                continue
+            now = time.perf_counter()
+            if now >= nxt:
+                self.midi.send_clock("tick")
+                nxt += 60.0 / max(20.0, self.p.bpm) / 24
+                if now - nxt > 0.1:      # fell far behind (tempo change, stall)
+                    nxt = now
+            else:
+                time.sleep(min(0.001, nxt - now))
+
+    def _toggle_clock(self, key: str, on: bool):
+        self.clock_prefs[key] = on
+        if key == "follow":
+            self.engine.follow = on
+            if not on:
+                self.engine.ext_bpm = 0.0
+        save_clock_prefs(self.clock_prefs)
 
     def _midi_out_loop(self):
         while True:

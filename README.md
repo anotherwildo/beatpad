@@ -77,6 +77,18 @@ BeatPad is also a **CLAP and VST3 plugin**, so you can use it inside Bitwig
 Studio, locked to Bitwig's tempo and transport, with the same sounds, patterns
 and MPD218 layout. See [plugin/README.md](plugin/README.md).
 
+## MIDI clock (playing with Ouroboros and other apps)
+
+BeatPad sends MIDI clock and start/stop on its **clock out** port while it
+plays, so other apps can follow its tempo. Turn this off with
+**Settings → Send MIDI clock**.
+
+To have BeatPad follow another app instead (for example the
+[Ouroboros](https://github.com/anotherwildo/ouroboros) looper), turn on
+**Settings → Follow MIDI clock** and connect that app's clock output to
+BeatPad's **clock in** port (Ouroboros can do this for you under
+*Clock & sync*). BeatPad then starts, stops and keeps tempo with it.
+
 ## The MPD218
 
 Switch banks with the MPD218's **Pad Bank** button. This works with the
