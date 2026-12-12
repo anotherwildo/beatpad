@@ -138,3 +138,29 @@ def test_all_builtin_sounds_are_sane():
         assert 0.05 * SR / 10 < len(x) < 3 * SR
         assert 0.5 < np.max(np.abs(x)) <= 0.91
         assert np.all(np.isfinite(x))
+
+
+def test_follows_midi_clock():
+    """Following a MIDI clock: starts on Start, one 16th step per 6 ticks,
+    stops on Stop, and picks up the clock's tempo."""
+    p = Project(bpm=90)
+    p.patterns[0].steps[0, :16] = 100
+    e = Engine(p)
+    e.follow = True
+    fired = []
+    orig = e._trigger
+    e._trigger = lambda i, vel, off, *r: (fired.append(i), orig(i, vel, off, *r))
+    e.clock("start")
+    t = 0.0
+    per_tick = 60.0 / 120 / 24           # 120 BPM
+    for _ in range(96):                   # one bar of ticks, rendered as we go
+        e.clock("tick", now=t)
+        t += per_tick
+        e.render(int(SR * per_tick))
+    assert e.ext_bpm == 120.0
+    assert 15 <= len(fired) <= 17
+    e.clock("stop")
+    assert not e.playing
+    e.follow = False
+    e.clock("start")                      # ignored when not following
+    assert not e.playing

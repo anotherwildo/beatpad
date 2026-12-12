@@ -64,6 +64,12 @@ class Engine:
         self.in_fill = False
         self.main_pattern = 0    # the pattern a fill returns to
         self.skip: set = set()   # (inst, step) already played live while recording
+        # MIDI clock: follow another app's clock (e.g. the Ouroboros looper)
+        self.follow = False
+        self.ext_ticks = 0       # clock ticks since Start (24 per beat)
+        self.ext_fired = 0       # steps played since Start
+        self.ext_bpm = 0.0
+        self._tick_times: list[float] = []
         self.lock = threading.Lock()
         for i in range(N_INST):
             self.load_sound(i)
@@ -130,6 +136,38 @@ class Engine:
             self.skip.clear()
             self.playing = True
 
+    def clock(self, kind: str, value: int = 0, now: float | None = None) -> None:
+        """MIDI clock in: "tick", "start", "stop", "continue" or "spp" (16ths).
+        Only acts while following."""
+        if not self.follow:
+            return
+        if kind == "tick":
+            self.ext_ticks += 1
+            if now is not None:
+                self._tick_times.append(now)
+                del self._tick_times[:-48]
+                if len(self._tick_times) >= 12:
+                    span = self._tick_times[-1] - self._tick_times[0]
+                    if span > 0:
+                        bpm = 60.0 / (span / (len(self._tick_times) - 1) * 24)
+                        bpm = round(bpm, 1)
+                        if abs(bpm - round(bpm)) <= 0.15:
+                            bpm = float(round(bpm))
+                        if abs(bpm - self.ext_bpm) >= 0.3:
+                            self.ext_bpm = bpm
+        elif kind == "start":
+            self.ext_ticks = self.ext_fired = 0
+            self.play()
+        elif kind == "continue":
+            with self.lock:
+                self.playing = True
+        elif kind == "stop":
+            self.stop()
+        elif kind == "spp":
+            self.ext_ticks = value * 6
+            self.ext_fired = value
+            self.next_step = value % max(1, self.p.patterns[self.p.current].length)
+
     def stop(self) -> None:
         self.playing = False
         self.recording = False
@@ -184,8 +222,11 @@ class Engine:
             self.voices.pop(0)
         self.midi_out.put((i, min(127, int(vel * boost))))
 
+    def tempo(self) -> float:
+        return self.ext_bpm if self.follow and self.ext_bpm > 0 else self.p.bpm
+
     def _step_len(self, step: int) -> float:
-        base = SR * 60.0 / max(20.0, self.p.bpm) / 4
+        base = SR * 60.0 / max(20.0, self.tempo()) / 4
         sw = max(0.0, min(0.5, self.p.swing))
         return base * (1 + sw if step % 2 == 0 else 1 - sw)
 
@@ -270,7 +311,17 @@ class Engine:
             if self.playing:
                 pos = 0.0
                 while True:
+                    if self.countdown <= 0 and self.follow:
+                        # stay locked to the clock: wait when a step ahead,
+                        # catch up when two behind (6 ticks per 16th step)
+                        due = self.ext_ticks // 6
+                        if self.ext_fired > due:
+                            self.countdown = 32.0
+                        elif due - self.ext_fired >= 2:
+                            self.ext_fired = due
                     if self.countdown <= 0:
+                        if self.follow:
+                            self.ext_fired += 1
                         pat = self.p.patterns[self.p.current]
                         if self.next_step >= pat.length:
                             self.next_step = 0
