@@ -19,4 +19,4 @@ beatpad = "beatpad.gui:main"
 packages = ["beatpad"]
 
 [tool.setuptools.package-data]
-beatpad = ["icons/*.svg"]
+beatpad = ["support/*.png", "icons/*.svg"]

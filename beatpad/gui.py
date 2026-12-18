@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
 from . import analog, kits, sounds
 from .controller import KNOBS, Controller
 from .engine import Engine
+from .support import add_support_actions
 from .model import (ACCENT_VEL, APP_ID, APP_NAME, BANK_NAMES, BANK_SIZE,
                     DEFAULT_VEL, MAX_RATCHET, MAX_STEPS, N_BANKS, N_INST,
                     N_PATTERNS, Project, data_dir, format_chain, parse_chain,
@@ -914,6 +915,7 @@ class MainWindow(QMainWindow):
             "chains and live recording.</p><p>The machine kits are modeled from how the "
             "original circuits make their sounds; they aren't samples of the real machines.</p>"))
         h.addAction(a)
+        add_support_actions(h, self, APP_NAME)
 
     def _fill_kit_menu(self):
         m = self.kit_menu
