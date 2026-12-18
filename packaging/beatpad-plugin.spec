@@ -1,7 +1,7 @@
 # BeatPad as a CLAP and VST3 plugin. Built on Fedora Copr from a source RPM
 # made by .copr/Makefile, which also bundles the Rust crates (Source1) so the
 # build itself needs no network. The version comes from plugin/Cargo.toml.
-%global fallback_version 0.1.0
+%global fallback_version 0.2.0
 # The plugin is stripped and has no useful debug info.
 %global debug_package %{nil}
 
@@ -63,5 +63,9 @@ cargo test --release --offline --frozen --lib
 %{_prefix}/lib/vst3/BeatPad.vst3
 
 %changelog
+* Fri Dec 18 2026 anotherwildo - 0.2.0-1
+- SR-16 style kit, dynamic articulation, A/B variations, intro/outro,
+  Perform mode and count-in, note repeat, 16 Levels and sample chopping
+
 * Thu Dec 10 2026 anotherwildo - 0.1.0-1
 - First package of the BeatPad plugin
