@@ -214,10 +214,21 @@ pub fn builtin_kit(name: &str) -> Option<Vec<Instrument>> {
 
 /// The same kits folder the BeatPad app uses, so saved kits are shared.
 pub fn kits_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
-    base.join("beatpad").join("kits")
+    data_base().join("beatpad").join("kits")
+}
+
+/// Where per-user app data lives: `$XDG_DATA_HOME` or `~/.local/share` on Linux,
+/// `~/Library/Application Support` on macOS and iOS (inside the app's container there).
+fn data_base() -> PathBuf {
+    if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(x);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        home.join("Library").join("Application Support")
+    } else {
+        home.join(".local").join("share")
+    }
 }
 
 /// BeatPad's data folder (the app's too).

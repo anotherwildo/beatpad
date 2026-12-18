@@ -1,9 +1,7 @@
 //! BeatPad as a CLAP / VST3 instrument plugin.
 
-pub mod engine;
 mod gui;
-pub mod model;
-pub mod sounds;
+pub use beatpad_core::{engine, model, sounds};
 
 use engine::{compute_sounds, Engine, Midi};
 use model::{starter_project, Project, N_PATTERNS};

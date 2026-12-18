@@ -79,7 +79,7 @@ cargo xtask bundle beatpad_plugin --release   # → target/bundled/
 ```
 
 The built-in sounds are rendered from the app's own synthesis code into
-`assets/voices.bin.gz` (`python3 assets/dump_voices.py .. assets/voices.bin`,
+`beatpad-core/assets/voices.bin.gz` (`python3 assets/dump_voices.py .. beatpad-core/assets/voices.bin`,
 then gzip it), so the plugin plays exactly the same sounds.
 
 It's written in Rust with [nih-plug](https://github.com/robbert-vdh/nih-plug)

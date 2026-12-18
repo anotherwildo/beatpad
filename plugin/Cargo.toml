@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask"]
+members = ["xtask", "beatpad-core"]
 resolver = "2"
 
 [package]
@@ -13,6 +13,7 @@ description = "BeatPad drum machine as a CLAP and VST3 plugin"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+beatpad-core = { path = "beatpad-core" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["vst3"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 serde = { version = "1", features = ["derive"] }
