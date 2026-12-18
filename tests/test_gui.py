@@ -101,9 +101,13 @@ def test_perform_controls(win, tmp_path, monkeypatch):
             w.pads.mouseReleaseEvent(QMouseEvent(t, pos, pos, Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
     assert w.ctl.selected == 1
     # chop onto pads
-    from tests.test_sr16_mpc import _loop
+    import numpy as np
+    from beatpad import analog
     from beatpad.chop import write_wav16
-    x, _ = _loop()
+    x = np.zeros(96000, np.float32)
+    for k in range(8):
+        v = analog.VOICES["sr16/kick" if k % 2 == 0 else "sr16/snare"][1]()[:9000]
+        x[k * 12000:k * 12000 + len(v)] += v * 0.8
     wav = tmp_path / "break.wav"
     write_wav16(wav, x)
     monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, **k: (str(wav), ""))
