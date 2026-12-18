@@ -9,7 +9,7 @@ Fedora with KDE Plasma and works on any Linux desktop.
 
 ### Sounds
 
-- **Five built-in kits**, picked from the **Kit** menu:
+- **Six built-in kits**, picked from the **Kit** menu:
   - **BeatPad**: kick, snare, clap, rim, hats, toms, crash, ride, cowbell,
     clave, shaker and congas.
   - **TR-808 style**: booming kick, snappy snare, clap, the six-oscillator
@@ -20,6 +20,9 @@ Fedora with KDE Plasma and works on any Linux desktop.
     tambourine and the rest of the 70s preset-rhythm sound.
   - **LinnDrum style**: acoustic drums with the 8-bit, 28 kHz grain of an
     early sampling drum machine.
+  - **SR-16 style**: late-80s 16-bit acoustic drums in a live room, with the
+    big gated-reverb "ambient" snare, sidestick, tambourine and congas. Every
+    sound has **dynamic articulation**.
 - **Modeled the way the originals worked.** The machine kits aren't samples:
   each sound is built the way the original circuit made it. The 808's drums
   are resonators "pinged" by a pulse, and its hats come from six square-wave
@@ -31,6 +34,12 @@ Fedora with KDE Plasma and works on any Linux desktop.
 - **Shape each sound:** level, tune (±12 semitones), decay and pan for every
   sound. The closed hat cuts off the open hat, and you can set your own
   choke groups.
+- **Dynamic articulation** (like the Alesis SR-16): turn it on for any sound
+  and softer hits sound darker as well as quieter, like a real drum.
+- **Sample chopping** (like an MPC): **Chop a sample onto pads…** cuts a loop
+  into up to 16 slices, at its hits or into equal lengths, and puts one slice
+  on each pad. The slices are saved in BeatPad's folder
+  (`~/.local/share/beatpad/chops`), so the project keeps them.
 
 ### Patterns
 
@@ -45,6 +54,27 @@ Fedora with KDE Plasma and works on any Linux desktop.
 - **Pattern switching:** a new pattern takes over at the end of the bar,
   like on a hardware drum machine.
 - **Song mode:** chain patterns, for example `A1 A1 A2 B1`.
+- **A and B variations** (like the SR-16): **Make B** copies a pattern into a
+  free slot as its B variation. **A/B** (or **B**, or Shift + pad 13) plays
+  the pattern's fill and then carries on with the other variation.
+- **Intro and outro:** pick a pattern to play once when you press Play, and
+  one to end on: Stop plays the outro to the end of its bar (press Stop again
+  to stop at once).
+
+### Playing live
+
+- **Perform and Compose modes** (like the SR-16): in **Perform** mode the
+  pads pick patterns 1–16 of the bank, switching at the end of the bar, so
+  you can play a whole song live. **Compose** mode is the normal one, where
+  the pads play sounds.
+- **Note repeat** (like an MPC): hold a pad and it repeats in time, at 1/8,
+  1/16 or 1/32, straight or triplet. While recording, the repeats are written
+  in too.
+- **16 Levels** (like an MPC): the 16 pads play the selected sound at 16
+  velocities, or at 16 pitches from −8 to +7 semitones.
+- **Count-in and click:** recording from stop starts with a bar of clicks,
+  and a click plays while you record. Turn either off on screen.
+- Click the pads on screen to play them too (hold for note repeat).
 
 ### The sequencer
 
@@ -96,9 +126,9 @@ factory preset 1.
 
 | Bank | Pads |
 |---|---|
-| **A: play** | Each pad plays its sound (pad 1 is bottom-left). The last pad you hit is the selected sound. |
+| **A: play** | Each pad plays its sound (pad 1 is bottom-left). The last pad you hit is the selected sound. With 16 Levels on, they play the selected sound at 16 velocities or pitches. In Perform mode, they pick patterns 1–16 of the bank. |
 | **B: step edit** | Pads 1–16 are steps 1–16 for the selected sound. Hit one to add or remove that step. |
-| **C: patterns** | Pads 1–12 pick patterns 1–12 of the current pattern bank. 13 play/stop · 14 record · 15 fill (hold) · 16 tap tempo, or hold it as Shift. |
+| **C: patterns** | Pads 1–12 pick patterns 1–12 of the current pattern bank. 13 play/stop (through the outro, if there is one) · 14 record · 15 fill (hold) · 16 tap tempo, or hold it as Shift. |
 
 Hold pad 16 in Bank C as **Shift** and hit:
 
@@ -109,6 +139,9 @@ Hold pad 16 in Bank C as **Shift** and hit:
 | Pad 7 | Clear the selected sound from the pattern |
 | Pad 8 | Double the pattern's length |
 | Pads 9–12 | Patterns 13–16 of the bank |
+| Pad 13 | Switch between the A and B variations (through the fill) |
+| Pad 14 | Note repeat on / off |
+| Pad 15 | 16 Levels: off → velocity → tune |
 
 The knobs control the selected sound and the overall settings:
 
@@ -132,8 +165,8 @@ and CCs in **Settings → MPD218 & MIDI**.
 - Click the **Accent** row to accent a whole step.
 - Click a sound's name to select it and hear it.
 - **M** mutes a sound and **S** solos it.
-- **Space** plays and stops, **R** records, **T** taps the tempo and holding
-  **F** plays the fill.
+- **Space** plays and stops, **R** records, **T** taps the tempo, **B**
+  switches between the A and B variations and holding **F** plays the fill.
 - The **Pattern** menu has the pattern tools with shortcuts: Ctrl+Shift+C /
   Ctrl+Shift+V copy and paste, Ctrl+D doubles, Ctrl+← / Ctrl+→ move the steps.
 

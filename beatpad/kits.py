@@ -52,16 +52,30 @@ _LINN = [
     ("High Conga", "linn/high_conga", 63),
 ]
 
+# SR-16 style: an acoustic kit with dynamic articulation on every drum.
+_SR16 = [
+    ("Kick", "sr16/kick", 36), ("Snare", "sr16/snare", 38),
+    ("Ambient Snare", "sr16/ambient_snare", 40), ("Sidestick", "sr16/sidestick", 37),
+    ("Closed Hat", "sr16/closed_hat", 42), ("Open Hat", "sr16/open_hat", 46),
+    ("Low Tom", "sr16/low_tom", 41), ("Mid Tom", "sr16/mid_tom", 45),
+    ("High Tom", "sr16/high_tom", 48), ("Crash", "sr16/crash", 49), ("Ride", "sr16/ride", 51),
+    ("Cowbell", "sr16/cowbell", 56), ("Tambourine", "sr16/tambourine", 54),
+    ("Shaker", "sr16/shaker", 70), ("Low Conga", "sr16/low_conga", 64),
+    ("High Conga", "sr16/high_conga", 63),
+]
+
 BUILTIN_KITS = {
     "BeatPad": None,
     "TR-808 style": _808,
     "TR-909 style": _909,
     "CR-78 style": _CR78,
     "LinnDrum style": _LINN,
+    "SR-16 style": _SR16,
 }
 
 # Settings kept in a kit file (mute and solo belong to the moment, not the kit).
-_KIT_FIELDS = ("name", "sample", "voice", "level", "tune", "decay", "pan", "choke", "midi_note")
+_KIT_FIELDS = ("name", "sample", "voice", "level", "tune", "decay", "pan", "choke", "midi_note",
+               "dynamic")
 
 
 def builtin_kit(name: str) -> list[Instrument]:
@@ -70,6 +84,7 @@ def builtin_kit(name: str) -> list[Instrument]:
     if layout:
         for inst, (label, voice, note) in zip(kit, layout):
             inst.name, inst.voice, inst.midi_note = label, voice, note
+            inst.dynamic = layout is _SR16
     return kit
 
 

@@ -15,6 +15,16 @@ pub const DEFAULT_VEL: u8 = 100;
 pub const ACCENT_VEL: u8 = 127;
 pub const SOFT_VEL: u8 = 60;
 pub const MAX_RATCHET: u32 = 4;
+/// 16 Levels modes, as in the app.
+pub const LEVELS: [&str; 3] = ["off", "velocity", "tune"];
+/// Note repeat rates, in 16ths.
+pub const REPEAT_RATES: [(&str, f64); 6] = [
+    ("1/8", 2.0), ("1/8T", 4.0 / 3.0), ("1/16", 1.0), ("1/16T", 2.0 / 3.0), ("1/32", 0.5), ("1/32T", 1.0 / 3.0),
+];
+
+pub fn repeat_rate(name: &str) -> f64 {
+    REPEAT_RATES.iter().find(|r| r.0 == name).map(|r| r.1).unwrap_or(1.0)
+}
 
 /// Pad 1 (bottom-left on the MPD218) to pad 16: name and GM drum note.
 pub const BUILTIN: [(&str, u8); N_INST] = [
@@ -62,6 +72,8 @@ pub struct Instrument {
     pub solo: bool,
     pub choke: i32,
     pub midi_note: u8,
+    /// Dynamic articulation: softer hits sound darker, like the SR-16.
+    pub dynamic: bool,
 }
 
 impl Default for Instrument {
@@ -69,6 +81,7 @@ impl Default for Instrument {
         Self {
             name: String::new(), sample: String::new(), voice: String::new(), level: 0.8,
             tune: 0.0, decay: 1.0, pan: 0.0, mute: false, solo: false, choke: 0, midi_note: 36,
+            dynamic: false,
         }
     }
 }
@@ -160,6 +173,8 @@ pub struct Pattern {
     pub track_len: [u8; N_INST],
     pub locks: HashMap<(usize, usize), Lock>,
     pub fill: i32,
+    /// The pattern's other variation (SR-16 style A/B), -1 for none.
+    pub pair: i32,
 }
 
 impl Default for Pattern {
@@ -177,6 +192,7 @@ impl Pattern {
             track_len: [0; N_INST],
             locks: HashMap::new(),
             fill: -1,
+            pair: -1,
         }
     }
 
@@ -208,9 +224,10 @@ impl Pattern {
     }
 
     pub fn copy_from(&mut self, other: &Pattern) {
-        let fill = self.fill;
+        let (fill, pair) = (self.fill, self.pair);
         *self = other.clone();
         self.fill = fill;
+        self.pair = pair;
     }
 
     pub fn double(&mut self) -> bool {
@@ -272,6 +289,9 @@ impl Pattern {
         if self.fill >= 0 {
             d.insert("fill".into(), json!(self.fill));
         }
+        if self.pair >= 0 {
+            d.insert("pair".into(), json!(self.pair));
+        }
         Value::Object(d)
     }
 
@@ -309,6 +329,8 @@ impl Pattern {
         }
         let f = d.get("fill").and_then(Value::as_i64).unwrap_or(-1);
         p.fill = if (0..N_PATTERNS as i64).contains(&f) { f as i32 } else { -1 };
+        let b = d.get("pair").and_then(Value::as_i64).unwrap_or(-1);
+        p.pair = if (0..N_PATTERNS as i64).contains(&b) { b as i32 } else { -1 };
         p
     }
 }
@@ -331,6 +353,14 @@ pub struct Project {
     pub knob_ccs: Vec<u8>,
     pub midi_channel: u8,
     pub theme: String,
+    /// "compose" (pads play sounds) or "perform" (pads pick patterns).
+    pub mode: String,
+    pub count_in: bool,
+    pub click: bool,
+    pub intro: i32,
+    pub outro: i32,
+    pub levels: String,
+    pub repeat_rate: String,
 }
 
 impl Default for Project {
@@ -340,6 +370,8 @@ impl Default for Project {
             kit: default_kit(), patterns: (0..N_PATTERNS).map(|_| Pattern::default()).collect(),
             current: 0, chain: vec![], song_mode: false, bank_a: 36, bank_b: 52, bank_c: 68,
             knob_ccs: vec![3, 9, 12, 13, 14, 15], midi_channel: 10, theme: "dark".into(),
+            mode: "compose".into(), count_in: true, click: true, intro: -1, outro: -1,
+            levels: "off".into(), repeat_rate: "1/16".into(),
         }
     }
 }
@@ -352,6 +384,9 @@ impl Project {
             "chain": self.chain, "song_mode": self.song_mode, "bank_a": self.bank_a,
             "bank_b": self.bank_b, "bank_c": self.bank_c, "knob_ccs": self.knob_ccs,
             "midi_channel": self.midi_channel, "theme": self.theme,
+            "mode": self.mode, "count_in": self.count_in, "click": self.click,
+            "intro": self.intro, "outro": self.outro, "levels": self.levels,
+            "repeat_rate": self.repeat_rate,
             "kit": self.kit,
             "patterns": self.patterns.iter().map(Pattern::to_json).collect::<Vec<_>>(),
             "format": "beatpad-2",
@@ -379,6 +414,20 @@ impl Project {
         if let Some(x) = u("bank_c") { p.bank_c = x as u8; }
         if let Some(x) = u("midi_channel") { p.midi_channel = (x as u8).clamp(1, 16); }
         if let Some(x) = d.get("theme").and_then(Value::as_str) { p.theme = x.into(); }
+        if let Some(x) = d.get("mode").and_then(Value::as_str).filter(|x| ["compose", "perform"].contains(x)) {
+            p.mode = x.into();
+        }
+        if let Some(x) = d.get("levels").and_then(Value::as_str).filter(|x| LEVELS.contains(x)) {
+            p.levels = x.into();
+        }
+        if let Some(x) = d.get("repeat_rate").and_then(Value::as_str).filter(|x| REPEAT_RATES.iter().any(|r| r.0 == *x)) {
+            p.repeat_rate = x.into();
+        }
+        if let Some(x) = d.get("count_in").and_then(Value::as_bool) { p.count_in = x; }
+        if let Some(x) = d.get("click").and_then(Value::as_bool) { p.click = x; }
+        let pat = |k: &str| d.get(k).and_then(Value::as_i64).filter(|x| (0..N_PATTERNS as i64).contains(x)).unwrap_or(-1) as i32;
+        p.intro = pat("intro");
+        p.outro = pat("outro");
         if let Some(a) = d.get("knob_ccs").and_then(Value::as_array) {
             p.knob_ccs = a.iter().filter_map(Value::as_u64).map(|x| x as u8).collect();
         }
@@ -406,6 +455,34 @@ impl Project {
             }
         }
         Ok(p)
+    }
+
+    /// Give pattern n a B variation: a copy of it (and its fill) in the
+    /// first empty, unused slot, linked both ways. Returns its number, or
+    /// None if every slot is in use. If n already has one, returns that.
+    pub fn make_variation(&mut self, n: usize) -> Option<usize> {
+        if self.patterns[n].pair >= 0 {
+            return Some(self.patterns[n].pair as usize);
+        }
+        let mut used = vec![false; N_PATTERNS];
+        used[n] = true;
+        for p in &self.patterns {
+            for x in [p.fill, p.pair] {
+                if x >= 0 { used[x as usize] = true; }
+            }
+        }
+        for &c in &self.chain { used[c] = true; }
+        for x in [self.intro, self.outro] {
+            if x >= 0 { used[x as usize] = true; }
+        }
+        let k = (0..N_PATTERNS).find(|&k| !used[k] && self.patterns[k].is_empty())?;
+        let src = self.patterns[n].clone();
+        let b = &mut self.patterns[k];
+        b.copy_from(&src);
+        b.fill = src.fill;
+        b.pair = n as i32;
+        self.patterns[n].pair = k as i32;
+        Some(k)
     }
 }
 
@@ -449,6 +526,32 @@ mod tests {
         assert_eq!(q.patterns[0].fill, 1);
         assert_eq!(q.chain, p.chain);
         assert_eq!(q.kit, p.kit);
+    }
+
+    #[test]
+    fn new_settings_round_trip() {
+        let mut p = Project::default();
+        p.mode = "perform".into();
+        p.count_in = false;
+        p.intro = 3;
+        p.outro = 4;
+        p.levels = "tune".into();
+        p.repeat_rate = "1/8T".into();
+        p.kit[2].dynamic = true;
+        let b = p.make_variation(5).unwrap();
+        let q = Project::from_json(&p.to_json()).unwrap();
+        assert_eq!((q.mode.as_str(), q.count_in, q.intro, q.outro, q.levels.as_str(), q.repeat_rate.as_str()),
+                   ("perform", false, 3, 4, "tune", "1/8T"));
+        assert!(q.kit[2].dynamic);
+        assert_eq!((q.patterns[5].pair, q.patterns[b].pair), (b as i32, 5));
+    }
+
+    #[test]
+    fn variation_skips_fill_slot() {
+        let mut p = starter_project();
+        assert_eq!(p.make_variation(0), Some(2)); // A2 is A1's fill
+        assert_eq!(p.patterns[2].steps, p.patterns[0].steps);
+        assert_eq!(p.patterns[2].fill, 1);
     }
 
     #[test]

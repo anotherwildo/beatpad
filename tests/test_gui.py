@@ -69,3 +69,49 @@ def test_step_dialog_track_length_and_fill(win):
     win._fill_up()
     win.toggle_play()
     win.grab()                                # paints every row without errors
+
+
+def test_perform_controls(win, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QDialog
+    from beatpad import gui
+    w = win
+    w.make_variation()
+    b = w.p.patterns[0].pair
+    assert b > 0 and w.b_combo.currentData() == b
+    w.ab_btn.click()
+    assert w.p.current == b and "B" in w.ab_btn.text()
+    w.mode_combo.setCurrentIndex(w.mode_combo.findData("perform"))
+    assert w.p.mode == "perform" and w.pads.label(3) == "A4"
+    w.mode_combo.setCurrentIndex(0)
+    w.levels_combo.setCurrentIndex(w.levels_combo.findData("tune"))
+    assert w.p.levels == "tune" and w.pads.label(0) == "-8 st"
+    w.repeat_btn.setChecked(True)
+    assert w.engine.repeat_on
+    w.intro_combo.setCurrentIndex(w.intro_combo.findData(5))
+    assert w.p.intro == 5
+    # pad click and release
+    w.levels_combo.setCurrentIndex(0)
+    s = min(w.pads.width(), w.pads.height()) / 4
+    pos = QPointF((w.pads.width() - 4 * s) / 2 + s * 1.5, s * 3.5)     # pad 2
+    for t in (QMouseEvent.MouseButtonPress, QMouseEvent.MouseButtonRelease):
+        w.pads.mousePressEvent(QMouseEvent(t, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)) \
+            if t == QMouseEvent.MouseButtonPress else \
+            w.pads.mouseReleaseEvent(QMouseEvent(t, pos, pos, Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    assert w.ctl.selected == 1
+    # chop onto pads
+    import numpy as np
+    from beatpad import analog
+    from beatpad.chop import write_wav16
+    x = np.zeros(96000, np.float32)
+    for k in range(8):
+        v = analog.VOICES["sr16/kick" if k % 2 == 0 else "sr16/snare"][1]()[:9000]
+        x[k * 12000:k * 12000 + len(v)] += v * 0.8
+    wav = tmp_path / "break.wav"
+    write_wav16(wav, x)
+    monkeypatch.setattr(gui.QFileDialog, "getOpenFileName", lambda *a, **k: (str(wav), ""))
+    monkeypatch.setattr(gui.ChopDialog, "exec", lambda self: QDialog.Accepted)
+    w.chop_sample()
+    assert w.p.kit[0].name == "break 01" and w.p.kit[7].name == "break 08"
+    w._sync_modes()

@@ -32,6 +32,7 @@ struct UiState {
     kit_name: String,
     last_hits: [u32; N_INST],
     flash: [u8; N_INST],
+    pad_down: Option<usize>,
     saved_kits: Vec<(String, PathBuf)>,
     kits_scanned: bool,
 }
@@ -49,6 +50,13 @@ struct View {
     tempo: f64,
     queued: Option<usize>,
     in_fill: bool,
+    after_fill: Option<usize>,
+    in_intro: bool,
+    in_outro: bool,
+    outro_req: bool,
+    counting_in: bool,
+    repeat_on: bool,
+    variation: &'static str,
     last_tick: usize,
     hits: [u32; N_INST],
     status: Option<String>,
@@ -68,6 +76,13 @@ fn view(e: &mut Engine) -> View {
         tempo: e.tempo,
         queued: e.queued_pattern,
         in_fill: e.in_fill,
+        after_fill: e.after_fill,
+        in_intro: e.in_intro,
+        in_outro: e.in_outro,
+        outro_req: e.outro_req,
+        counting_in: e.counting_in,
+        repeat_on: e.repeat_on,
+        variation: e.variation(),
         last_tick: e.last_tick,
         hits: e.hits,
         status: e.status.take(),
@@ -105,6 +120,8 @@ pub fn create(params: Arc<BeatPadParams>, engine: Shared, state: Arc<EguiState>)
                 top_bar(ui, &v, &engine, ui_state);
                 ui.add_space(4.0);
                 pattern_bar(ui, &v, &engine, &params, setter, ui_state);
+                ui.add_space(4.0);
+                perform_bar(ui, &v, &engine);
             });
             egui::SidePanel::right("sound").exact_width(300.0).frame(frame(PANEL)).show(ctx, |ui| {
                 sound_panel(ui, &v, &engine);
@@ -161,11 +178,7 @@ fn top_bar(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &mut UiState) {
             ui.label(RichText::new(format!("{:.1} BPM", v.tempo)).weak());
         }
         if toggle(ui, v.recording, "● Rec", MUTE).on_hover_text("Pads you play are written into the pattern").clicked() {
-            let mut e = engine.lock();
-            e.recording = !e.recording;
-            if e.recording && !e.running && !e.host_playing {
-                e.toggle_play();
-            }
+            engine.lock().toggle_record();
         }
         ui.separator();
 
@@ -190,10 +203,7 @@ fn top_bar(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &mut UiState) {
         if let Some(name) = chosen {
             if let Some(kit) = sounds::load_kit(&name) {
                 let snd = compute_sounds(&kit);
-                let mut e = engine.lock();
-                e.p.kit = kit;
-                e.p.kit_name = name;
-                e.sounds = snd;
+                engine.lock().set_kit(kit, name, snd);
             }
         }
         if ui.button("Save kit").on_hover_text("Saved kits are shared with the BeatPad app").clicked() {
@@ -354,6 +364,110 @@ fn pattern_bar(ui: &mut egui::Ui, v: &View, engine: &Shared, params: &Arc<BeatPa
     });
 }
 
+fn pattern_combo(ui: &mut egui::Ui, id: &str, val: i32, none: &str, skip: Option<usize>) -> i32 {
+    let mut x = val;
+    let txt = if x < 0 { none.to_string() } else { pattern_label(x as usize) };
+    egui::ComboBox::from_id_salt(id).selected_text(txt).width(60.0).show_ui(ui, |ui| {
+        ui.selectable_value(&mut x, -1, none);
+        for n in 0..N_PATTERNS {
+            if Some(n) != skip {
+                ui.selectable_value(&mut x, n as i32, pattern_label(n));
+            }
+        }
+    });
+    x
+}
+
+/// SR-16 and MPC style playing: modes, A/B, intro/outro, count-in, note
+/// repeat and 16 Levels.
+fn perform_bar(ui: &mut egui::Ui, v: &View, engine: &Shared) {
+    ui.horizontal(|ui| {
+        let perform = v.p.mode == "perform";
+        if toggle(ui, perform, if perform { "Perform" } else { "Compose" }, ACCENT)
+            .on_hover_text("Compose: pads play sounds. Perform: pads pick patterns 1–16 of the bank (at the bar end).")
+            .clicked()
+        {
+            engine.lock().p.mode = if perform { "compose".into() } else { "perform".into() };
+        }
+        ui.separator();
+        let ab = if v.variation.is_empty() { "A/B".to_string() } else { format!("A/B · {}", v.variation) };
+        if ui.button(ab).on_hover_text("Switch to this pattern's other variation, through its fill").clicked() {
+            engine.lock().switch_variation();
+        }
+        let cur = if v.in_fill { None } else { Some(v.p.current) };
+        if let Some(c) = cur {
+            let pair = pattern_combo(ui, "pair", v.p.patterns[c].pair, "No B", Some(c));
+            if pair != v.p.patterns[c].pair {
+                let mut e = engine.lock();
+                let old = e.p.patterns[c].pair;
+                if old >= 0 && e.p.patterns[old as usize].pair == c as i32 {
+                    e.p.patterns[old as usize].pair = -1;
+                }
+                e.p.patterns[c].pair = pair;
+                if pair >= 0 {
+                    let other = e.p.patterns[pair as usize].pair;
+                    if other >= 0 && other != c as i32 {
+                        e.p.patterns[other as usize].pair = -1;
+                    }
+                    e.p.patterns[pair as usize].pair = c as i32;
+                }
+            }
+            if ui.button("Make B").on_hover_text("Copy this pattern into the next empty slot as its B variation").clicked() {
+                let mut e = engine.lock();
+                e.status = Some(match e.p.make_variation(c) {
+                    Some(b) => format!("{} is the B variation of {}", pattern_label(b), pattern_label(c)),
+                    None => "No empty pattern slot left".into(),
+                });
+            }
+        }
+        ui.separator();
+        ui.label("Intro");
+        let intro = pattern_combo(ui, "intro", v.p.intro, "none", None);
+        ui.label("Outro");
+        let outro = pattern_combo(ui, "outro", v.p.outro, "none", None);
+        if intro != v.p.intro || outro != v.p.outro {
+            let mut e = engine.lock();
+            e.p.intro = intro;
+            e.p.outro = outro;
+        }
+        let (mut ci, mut cl) = (v.p.count_in, v.p.click);
+        if ui.checkbox(&mut ci, "Count-in").on_hover_text("A bar of clicks before recording from stop (when Bitwig isn't playing)").changed() {
+            engine.lock().p.count_in = ci;
+        }
+        if ui.checkbox(&mut cl, "Click").on_hover_text("A metronome while recording").changed() {
+            engine.lock().p.click = cl;
+        }
+        ui.separator();
+        if toggle(ui, v.repeat_on, "Note repeat", ACCENT).on_hover_text("Held pads repeat in time (MPC style)").clicked() {
+            engine.lock().toggle_repeat();
+        }
+        let mut rate = v.p.repeat_rate.clone();
+        egui::ComboBox::from_id_salt("rate").selected_text(&rate).width(60.0).show_ui(ui, |ui| {
+            for (r, _) in REPEAT_RATES {
+                ui.selectable_value(&mut rate, r.to_string(), r);
+            }
+        });
+        if rate != v.p.repeat_rate {
+            engine.lock().p.repeat_rate = rate;
+        }
+        ui.label("16 Levels");
+        let mut lv = v.p.levels.clone();
+        egui::ComboBox::from_id_salt("levels").selected_text(&lv).width(70.0).show_ui(ui, |ui| {
+            for l in LEVELS {
+                ui.selectable_value(&mut lv, l.to_string(), l);
+            }
+        });
+        if lv != v.p.levels {
+            engine.lock().p.levels = lv;
+        }
+        let state = if v.counting_in { "count-in" } else if v.in_intro { "intro" } else if v.in_outro { "outro" }
+            else if v.outro_req { "outro next" } else if v.in_fill && v.after_fill.is_some() { "fill, then B/A" } else { "" };
+        if !state.is_empty() {
+            ui.label(RichText::new(state).color(ACCENT));
+        }
+    });
+}
+
 // ------------------------------------------------------------------- grid
 fn grid(ui: &mut egui::Ui, v: &View, engine: &Shared) {
     let pat = &v.p.patterns[v.p.current];
@@ -499,6 +613,10 @@ fn sound_panel(ui: &mut egui::Ui, v: &View, engine: &Shared) {
         if tl != pat.track_len[i] {
             engine.lock().pattern_mut().track_len[i] = tl;
         }
+        ui.label("");
+        ui.checkbox(&mut changed.dynamic, "Dynamic articulation")
+            .on_hover_text("Softer hits sound darker, like the Alesis SR-16");
+        ui.end_row();
     });
     if changed != inst {
         let mut e = engine.lock();
@@ -510,6 +628,10 @@ fn sound_panel(ui: &mut egui::Ui, v: &View, engine: &Shared) {
         k.pan = changed.pan;
         k.choke = changed.choke;
         k.midi_note = changed.midi_note;
+        if k.dynamic != changed.dynamic {
+            k.dynamic = changed.dynamic;
+            e.refresh_layers(i);
+        }
     }
     ui.add_space(4.0);
     let src = if !inst.sample.is_empty() {
@@ -531,7 +653,7 @@ fn sound_panel(ui: &mut egui::Ui, v: &View, engine: &Shared) {
                         if let Some(stem) = path.file_stem() {
                             e.p.kit[i].name = stem.to_string_lossy().chars().take(20).collect();
                         }
-                        e.sounds[i] = Arc::new(x);
+                        e.set_sound(i, Arc::new(x));
                     }
                     Err(err) => eng.lock().status = Some(format!("Couldn't load that WAV: {err}")),
                 }
@@ -541,24 +663,90 @@ fn sound_panel(ui: &mut egui::Ui, v: &View, engine: &Shared) {
             let mut e = engine.lock();
             e.p.kit[i].sample.clear();
             let voice = e.p.kit[i].voice.clone();
-            e.sounds[i] = sounds::builtin(i, &voice);
+            e.set_sound(i, sounds::builtin(i, &voice));
         }
         if ui.button("Clear row").on_hover_text("Remove this sound from the pattern").clicked() {
             engine.lock().pattern_mut().clear_track(i);
         }
     });
+    ui.horizontal(|ui| {
+        ui.label("Chop");
+        for (label, transient, tip) in [("at hits", true, "Cut a loop into up to 16 slices at its hits, from this pad on"),
+                                        ("evenly", false, "Cut a loop into 16 equal slices, from this pad on")] {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                let eng = engine.clone();
+                std::thread::spawn(move || chop_onto_pads(eng, i, transient));
+            }
+        }
+    });
+}
+
+/// Ask for a WAV, chop it and put the slices on pads `first`, `first`+1, …
+fn chop_onto_pads(engine: Shared, first: usize, transient: bool) {
+    let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav", "WAV"]).pick_file() else { return };
+    let x = match sounds::load_wav(&path) {
+        Ok(x) => x,
+        Err(err) => {
+            engine.lock().status = Some(format!("Couldn't load that WAV: {err}"));
+            return;
+        }
+    };
+    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let files = match sounds::chop::chop_to_files(&x, &name, &sounds::data_dir().join("chops"), N_INST - first, transient) {
+        Ok(f) => f,
+        Err(err) => {
+            engine.lock().status = Some(format!("Couldn't save the slices: {err}"));
+            return;
+        }
+    };
+    let loaded: Vec<_> = files.iter().map(|f| sounds::load_wav(f).map(Arc::new)).collect();
+    let mut e = engine.lock();
+    let mut n = 0;
+    for (k, (f, s)) in files.iter().zip(loaded).enumerate() {
+        let (i, Ok(s)) = (first + k, s) else { continue };
+        if i >= N_INST {
+            break;
+        }
+        let inst = &mut e.p.kit[i];
+        inst.sample = f.to_string_lossy().into_owned();
+        inst.name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        inst.tune = 0.0;
+        inst.decay = 1.0;
+        inst.choke = 0;
+        inst.dynamic = false;
+        e.set_sound(i, s);
+        n += 1;
+    }
+    e.status = Some(format!("{n} slices on pads {}–{}", first + 1, first + n));
 }
 
 // ------------------------------------------------------------------- pads
-fn pads(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &UiState) {
+fn pad_label(v: &View, i: usize) -> String {
+    if v.p.mode == "perform" {
+        return pattern_label(v.bank * BANK_SIZE + i);
+    }
+    match v.p.levels.as_str() {
+        "velocity" => format!("vel {}", 8 * (i + 1) - 1),
+        "tune" => format!("{:+} st", i as i32 - 8),
+        _ => v.p.kit[i].name.chars().take(10).collect(),
+    }
+}
+
+fn pads(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &mut UiState) {
     ui.label(RichText::new("Pads").strong());
     let size = ((ui.available_width() - 18.0) / 4.0).min(64.0);
+    if let Some(d) = st.pad_down {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            engine.lock().pad_off(d);
+            st.pad_down = None;
+        }
+    }
     // MPD218 layout: pad 1 bottom-left, pad 16 top-right
     for row in (0..4).rev() {
         ui.horizontal(|ui| {
             for col in 0..4 {
                 let i = row * 4 + col;
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click_and_drag());
                 let f = st.flash[i] as f32 / 8.0;
                 let base = if v.selected == i { Color32::from_rgb(0x2a, 0x55, 0x70) } else { CELL };
                 let fill = Color32::from_rgb(
@@ -571,13 +759,11 @@ fn pads(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &UiState) {
                     egui::StrokeKind::Inside);
                 ui.painter().text(rect.left_top() + Vec2::new(5.0, 4.0), egui::Align2::LEFT_TOP,
                     format!("{}", i + 1), egui::FontId::monospace(10.0), Color32::GRAY);
-                let name: String = v.p.kit[i].name.chars().take(10).collect();
                 ui.painter().text(rect.center_bottom() - Vec2::new(0.0, 6.0), egui::Align2::CENTER_BOTTOM,
-                    name, egui::FontId::proportional(10.0), Color32::LIGHT_GRAY);
-                if resp.clicked() {
-                    let mut e = engine.lock();
-                    e.selected = i;
-                    e.hit(i, 110, 0, None);
+                    pad_label(v, i), egui::FontId::proportional(10.0), Color32::LIGHT_GRAY);
+                if resp.is_pointer_button_down_on() && st.pad_down.is_none() {
+                    st.pad_down = Some(i);
+                    engine.lock().pad(i, 110, 0, None);
                 }
             }
         });

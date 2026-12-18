@@ -23,6 +23,12 @@ DEFAULT_VEL = 100
 ACCENT_VEL = 127
 MAX_RATCHET = 4
 
+MODES = ("compose", "perform")
+# 16 Levels: the pads play the selected sound at 16 velocities or 16 pitches.
+LEVELS = ("off", "velocity", "tune")
+# Note repeat rates, in 16th-note steps.
+REPEAT_RATES = {"1/8": 2.0, "1/8T": 4 / 3, "1/16": 1.0, "1/16T": 2 / 3, "1/32": 0.5, "1/32T": 1 / 3}
+
 # What a step can override (a "lock"), and the value each one has when not set.
 LOCK_DEFAULTS = {"prob": 100, "ratchet": 1, "flam": False, "tune": 0.0, "decay": None}
 
@@ -78,6 +84,7 @@ class Instrument:
     solo: bool = False
     choke: int = 0          # instruments with the same non-zero group cut each other off
     midi_note: int = 36     # note sent on MIDI out (GM drum map by default)
+    dynamic: bool = False   # dynamic articulation: softer hits sound darker, like the SR-16
 
 
 def default_kit() -> list[Instrument]:
@@ -100,6 +107,7 @@ class Pattern:
         self.track_len = np.zeros(N_INST, np.uint8)   # 0 = same as the pattern
         self.locks: dict[tuple[int, int], dict] = {}
         self.fill = -1                                  # pattern played as this one's fill
+        self.pair = -1                                  # its other variation (A <-> B)
 
     # ------------------------------------------------------------ queries
     def length_of(self, inst: int) -> int:
@@ -156,6 +164,7 @@ class Pattern:
         self.locks = {k: dict(v) for k, v in other.locks.items()}
         if with_fill:
             self.fill = other.fill
+            self.pair = other.pair
 
     def double(self) -> bool:
         """Make the pattern twice as long, repeating what's there. False if it
@@ -200,6 +209,8 @@ class Pattern:
             d["locks"] = {f"{i}:{s}": v for (i, s), v in sorted(self.locks.items())}
         if self.fill >= 0:
             d["fill"] = self.fill
+        if self.pair >= 0:
+            d["pair"] = self.pair
         return d
 
     @classmethod
@@ -221,6 +232,8 @@ class Pattern:
                 p.locks[(i, s)] = {k: v[k] for k in v if k in LOCK_DEFAULTS}
         f = int(d.get("fill", -1))
         p.fill = f if 0 <= f < N_PATTERNS else -1
+        b = int(d.get("pair", -1))
+        p.pair = b if 0 <= b < N_PATTERNS else -1
         return p
 
 
@@ -243,6 +256,13 @@ class Project:
     knob_ccs: list = field(default_factory=lambda: [3, 9, 12, 13, 14, 15])
     midi_channel: int = 10      # for MIDI out
     theme: str = "dark"
+    mode: str = "compose"       # "perform": bank A pads pick patterns instead of playing sounds
+    count_in: bool = True       # one bar of clicks before recording from a stop
+    click: bool = True          # metronome click while recording
+    intro: int = -1             # pattern played once before the beat starts (-1 = none)
+    outro: int = -1             # pattern played once when you press stop (-1 = none)
+    levels: str = "off"         # 16 Levels: "off", "velocity" or "tune"
+    repeat_rate: str = "1/16"   # note repeat rate
 
     def to_json(self) -> str:
         d = {k: v for k, v in asdict(self).items() if k not in ("kit", "patterns")}
@@ -256,7 +276,8 @@ class Project:
         d = json.loads(text)
         p = cls()
         for k in ("bpm", "swing", "accent_amount", "master", "kit_name", "current", "chain",
-                  "song_mode", "bank_a", "bank_b", "bank_c", "knob_ccs", "midi_channel", "theme"):
+                  "song_mode", "bank_a", "bank_b", "bank_c", "knob_ccs", "midi_channel", "theme",
+                  "mode", "count_in", "click", "intro", "outro", "levels", "repeat_rate"):
             if k in d:
                 setattr(p, k, d[k])
         if "kit" in d:
@@ -271,7 +292,30 @@ class Project:
             p.patterns = pats + [Pattern() for _ in range(N_PATTERNS - len(pats))]
         p.current = max(0, min(N_PATTERNS - 1, int(p.current)))
         p.chain = [int(n) for n in p.chain if 0 <= int(n) < N_PATTERNS]
+        p.mode = p.mode if p.mode in MODES else "compose"
+        p.levels = p.levels if p.levels in LEVELS else "off"
+        p.repeat_rate = p.repeat_rate if p.repeat_rate in REPEAT_RATES else "1/16"
+        p.intro = int(p.intro) if 0 <= int(p.intro) < N_PATTERNS else -1
+        p.outro = int(p.outro) if 0 <= int(p.outro) < N_PATTERNS else -1
         return p
+
+    def make_variation(self, n: int) -> int:
+        """Give pattern n a B variation: a copy of it in the first empty slot,
+        linked both ways. Returns the new pattern's number, or -1 if every slot
+        is in use. If n already has one, returns that."""
+        pat = self.patterns[n]
+        if pat.pair >= 0:
+            return pat.pair
+        used = {n} | {p.fill for p in self.patterns} | {p.pair for p in self.patterns}
+        used |= set(self.chain) | {self.intro, self.outro}
+        for k in range(N_PATTERNS):
+            if k not in used and self.patterns[k].is_empty():
+                b = self.patterns[k]
+                b.copy_from(pat)
+                b.fill = pat.fill
+                pat.pair, b.pair = k, n
+                return k
+        return -1
 
     def save(self, path: str | Path) -> None:
         tmp = Path(str(path) + ".tmp")

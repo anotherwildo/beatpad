@@ -6,7 +6,9 @@ short pulse (bridged-T networks), its hats and cymbal are six square-wave
 oscillators through band-pass filters, the TR-909's kick is a swept oscillator
 through a waveshaper and its cymbals were 6-bit samples, the CR-78 is soft
 resonators and filtered noise, and the LinnDrum is acoustic drums played back
-through 8-bit companded converters at about 28 kHz.
+through 8-bit companded converters at about 28 kHz. The SR-16 style kit is
+late-80s 16-bit sampled acoustic drums: real-sounding kick, snare and toms
+recorded in a live room, with the big gated-reverb snare of the era.
 
 Rendering takes a moment, so each sound is cached in memory and on disk."""
 from __future__ import annotations
@@ -20,7 +22,7 @@ try:                                    # much faster filters if SciPy is there
 except ImportError:                     # pragma: no cover - depends on the system
     _lfilter = None
 
-VERSION = 1  # bump when a sound changes, so disk caches are rebuilt
+VERSION = 2  # bump when a sound changes, so disk caches are rebuilt
 
 
 # ----------------------------------------------------------- building blocks
@@ -589,10 +591,156 @@ def linn_high_conga():
     return _conga_linn(280, 0.09)
 
 
+# ------------------------------------------------------------ SR-16 style
+def _room(x, sec=0.6, decay=0.18, mix=0.25, seed=60, bright=7000, gate=None):
+    """Add a room: x convolved with a decaying-noise impulse response. `gate`
+    (seconds) cuts the reverb off sharply, the 80s gated-reverb sound."""
+    n = int(SR * sec)
+    t = np.arange(n) / SR
+    ir = _lp(_noise(n, seed), bright) * np.exp(-t / decay)
+    ir[: int(SR * 0.004)] = 0                    # first reflections arrive a little later
+    ir /= np.sqrt(np.sum(ir ** 2)) or 1
+    m = len(x) + n
+    size = 1 << (m - 1).bit_length()
+    wet = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)[:m]
+    if gate is not None:
+        tt = np.arange(m) / SR
+        wet *= np.where(tt < gate, 1.0, np.exp(-(tt - gate) / 0.012))
+    out = np.zeros(m)
+    out[: len(x)] += x
+    return out + mix * wet / (np.max(np.abs(wet)) or 1) * np.max(np.abs(x))
+
+
+def sr16_kick():
+    t = _t(0.55)
+    body = _osc(55 + 70 * np.exp(-t / 0.02), t) * _env(t, 0.18)
+    knock = _osc(110 + 90 * np.exp(-t / 0.008), t) * _env(t, 0.03) * 0.4
+    beater = _bp(_noise(len(t), 61), 2800, 0.8) * _env(t, 0.005) * 0.6
+    return _norm(_room(_sat(body + knock + beater, 1.6), 0.4, 0.09, 0.12, 62))
+
+
+def _snare16(seed):
+    t = _t(0.4)
+    drop = 1 + 0.12 * np.exp(-t / 0.01)
+    shell = _osc(195 * drop, t) * _env(t, 0.06) + 0.5 * _osc(320 * drop, t) * _env(t, 0.035)
+    wires = _bp(_noise(len(t), seed), 4200, 0.5) * _env(t, 0.12)
+    crack = _hp(_noise(len(t), seed + 1), 5000) * _env(t, 0.012)
+    return _fade_in(0.8 * shell + wires + 0.5 * crack)
+
+
+def sr16_snare():
+    return _norm(_room(_snare16(63), 0.5, 0.12, 0.2, 64))
+
+
+def sr16_ambient_snare():
+    """The big 80s snare: a bright room, gated after 250 ms."""
+    return _norm(_room(_snare16(65), 0.9, 0.5, 0.9, 66, 9000, gate=0.25))
+
+
+def sr16_sidestick():
+    t = _t(0.15)
+    p = _pulse(len(t), 0.3)
+    x = _reso(p, 640, 0.02) + 0.8 * _reso(p, 1720, 0.01) + 0.4 * _reso(p, 3100, 0.006)
+    x = x / np.max(np.abs(x)) + 0.3 * _hp(_noise(len(t), 67), 2500) * _env(t, 0.003)
+    return _norm(_room(x, 0.3, 0.06, 0.15, 68))
+
+
+def _hat16(decay, sec, seed):
+    t = _t(sec)
+    shimmer = sum(np.sin(2 * np.pi * f * t + k) for k, f in
+                  enumerate((3150, 4430, 5870, 7210, 8940, 10600))) / 6
+    x = _hp(_noise(len(t), seed), 7000) + 0.35 * _hp(shimmer, 3000)
+    chick = _bp(_noise(len(t), seed + 1), 2500, 1.0) * _env(t, 0.004) * 0.5
+    return _norm(_fade_in(x * _env(t, decay) + chick, 0.2), 0.75)
+
+
+def sr16_closed_hat():
+    return _hat16(0.04, 0.3, 69)
+
+
+def sr16_open_hat():
+    return _hat16(0.45, 1.4, 71)
+
+
+def _tom16(f, seed):
+    t = _t(1.0)
+    sweep = f * (1 + 0.25 * np.exp(-t / 0.08))
+    x = _osc(sweep, t) * _env(t, 0.35) + 0.3 * _osc(1.5 * sweep, t) * _env(t, 0.12)
+    x += 0.35 * _bp(_noise(len(t), seed), 1800, 0.8) * _env(t, 0.015)
+    return _norm(_room(_sat(x, 1.3), 0.6, 0.18, 0.3, seed + 1))
+
+
+def sr16_low_tom():
+    return _tom16(92, 73)
+
+
+def sr16_mid_tom():
+    return _tom16(128, 75)
+
+
+def sr16_high_tom():
+    return _tom16(170, 77)
+
+
+def sr16_crash():
+    t = _t(2.8)
+    shimmer = sum(np.sin(2 * np.pi * f * t + k) for k, f in
+                  enumerate((2470, 3390, 4210, 5560, 6930, 8120, 9470)))
+    x = _hp(_noise(len(t), 79) + 0.15 * shimmer, 3000)
+    x *= np.minimum(t / 0.004, 1) * (0.6 * _env(t, 0.25) + 0.4 * _env(t, 1.2))
+    return _norm(x, 0.7)
+
+
+def sr16_ride():
+    t = _t(2.4)
+    ping = sum(np.sin(2 * np.pi * f * t + k) for k, f in enumerate((640, 1010, 1520, 2380)))
+    x = 0.25 * ping * _env(t, 0.9) + _hp(_noise(len(t), 81), 6000) * _env(t, 0.5) * 0.6
+    x += _bp(_noise(len(t), 82), 4000, 2.0) * _env(t, 0.01)
+    return _norm(_fade_in(x), 0.7)
+
+
+def sr16_cowbell():
+    t = _t(0.35)
+    x = _bp(_square(562, t) + 0.8 * _square(845, t), 800, 1.2)
+    return _norm(_fade_in(x * (0.6 * _env(t, 0.025) + 0.4 * _env(t, 0.13))))
+
+
+def sr16_tambourine():
+    t = _t(0.45)
+    env = np.zeros(len(t))
+    for d in (0.0, 0.008, 0.019, 0.03):
+        i = int(d * SR)
+        env[i:] += _env(t[:len(t) - i], 0.1) * (1 - d * 10)
+    jingle = _hp(_noise(len(t), 83), 7500) + 0.3 * _bp(_noise(len(t), 84), 11000, 3)
+    return _norm(jingle * env, 0.7)
+
+
+def sr16_shaker():
+    t = _t(0.18)
+    env = np.minimum(t / 0.02, 1) * _env(t, 0.04)
+    return _norm(_bp(_noise(len(t), 85), 7500, 0.7) * env, 0.6)
+
+
+def _conga16(f, d, seed):
+    t = _t(0.6)
+    x = _reso(_pulse(len(t), 0.5), f * (1 + 0.05 * np.exp(-t / 0.01)), d)
+    x = x / np.max(np.abs(x)) + 0.3 * _bp(_noise(len(t), seed), 3000, 1.2) * _env(t, 0.004)
+    return _norm(_room(x, 0.4, 0.1, 0.15, seed + 1))
+
+
+def sr16_low_conga():
+    return _conga16(196, 0.14, 86)
+
+
+def sr16_high_conga():
+    return _conga16(294, 0.1, 88)
+
+
 # ------------------------------------------------------------------ voices
 # voice id -> (display name, maker)
 VOICES = {}
-for _prefix, _mod in (("808", "k808_"), ("909", "k909_"), ("cr78", "cr78_"), ("linn", "linn_")):
+for _prefix, _mod in (("808", "k808_"), ("909", "k909_"), ("cr78", "cr78_"), ("linn", "linn_"),
+                      ("sr16", "sr16_")):
     for _name, _fn in list(globals().items()):
         if _name.startswith(_mod) and callable(_fn):
             _key = _name[len(_mod):]

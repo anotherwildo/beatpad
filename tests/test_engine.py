@@ -77,6 +77,7 @@ def test_mute_solo_and_choke():
 
 def test_live_record_quantises_to_nearest_step():
     p = Project(bpm=120)
+    p.count_in = False
     e = Engine(p)
     c = Controller(e)
     c.bank_c(PAD_REC)                 # starts playing + recording

@@ -176,8 +176,19 @@ const KLINN: Layout = [
     ("High Conga", "linn/high_conga", 63),
 ];
 
-pub const BUILTIN_KITS: [&str; 5] =
-    ["BeatPad", "TR-808 style", "TR-909 style", "CR-78 style", "LinnDrum style"];
+const KSR16: Layout = [
+    ("Kick", "sr16/kick", 36), ("Snare", "sr16/snare", 38),
+    ("Ambient Snare", "sr16/ambient_snare", 40), ("Sidestick", "sr16/sidestick", 37),
+    ("Closed Hat", "sr16/closed_hat", 42), ("Open Hat", "sr16/open_hat", 46),
+    ("Low Tom", "sr16/low_tom", 41), ("Mid Tom", "sr16/mid_tom", 45),
+    ("High Tom", "sr16/high_tom", 48), ("Crash", "sr16/crash", 49), ("Ride", "sr16/ride", 51),
+    ("Cowbell", "sr16/cowbell", 56), ("Tambourine", "sr16/tambourine", 54),
+    ("Shaker", "sr16/shaker", 70), ("Low Conga", "sr16/low_conga", 64),
+    ("High Conga", "sr16/high_conga", 63),
+];
+
+pub const BUILTIN_KITS: [&str; 6] =
+    ["BeatPad", "TR-808 style", "TR-909 style", "CR-78 style", "LinnDrum style", "SR-16 style"];
 
 pub fn builtin_kit(name: &str) -> Option<Vec<Instrument>> {
     let layout = match name {
@@ -186,6 +197,7 @@ pub fn builtin_kit(name: &str) -> Option<Vec<Instrument>> {
         "TR-909 style" => Some(&K909),
         "CR-78 style" => Some(&KCR78),
         "LinnDrum style" => Some(&KLINN),
+        "SR-16 style" => Some(&KSR16),
         _ => return None,
     };
     let mut kit = default_kit();
@@ -194,6 +206,7 @@ pub fn builtin_kit(name: &str) -> Option<Vec<Instrument>> {
             inst.name = label.into();
             inst.voice = voice.into();
             inst.midi_note = note;
+            inst.dynamic = std::ptr::eq(l, &KSR16);
         }
     }
     Some(kit)
@@ -207,8 +220,222 @@ pub fn kits_dir() -> PathBuf {
     base.join("beatpad").join("kits")
 }
 
-const KIT_FIELDS: [&str; 9] =
-    ["name", "sample", "voice", "level", "tune", "decay", "pan", "choke", "midi_note"];
+/// BeatPad's data folder (the app's too).
+pub fn data_dir() -> PathBuf {
+    kits_dir().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+// ----------------------------------------------------- articulation
+/// Velocity layers, hardest to softest: each a moving average this wide.
+pub const ARTIC_WIDTHS: [usize; 4] = [1, 3, 6, 12];
+
+pub fn artic_layer(vel: u8) -> usize {
+    match vel {
+        112.. => 0,
+        80..=111 => 1,
+        48..=79 => 2,
+        _ => 3,
+    }
+}
+
+/// Causal moving average over `w` samples, like `engine.soften` in the app.
+pub fn soften(x: &[f32], w: usize) -> Vec<f32> {
+    if w <= 1 {
+        return x.to_vec();
+    }
+    let mut c = vec![0.0f64; x.len() + 1];
+    for (k, &v) in x.iter().enumerate() {
+        c[k + 1] = c[k] + v as f64;
+    }
+    (0..x.len()).map(|n| ((c[n + 1] - c[(n + 1).saturating_sub(w)]) / w as f64) as f32).collect()
+}
+
+/// The four articulation layers of a sound (all the same sound if it isn't
+/// dynamic).
+pub fn layers(raw: &Sound, dynamic: bool) -> [Sound; 4] {
+    if !dynamic {
+        return [raw.clone(), raw.clone(), raw.clone(), raw.clone()];
+    }
+    let l = |k: usize| Arc::new(soften(raw, ARTIC_WIDTHS[k]));
+    [raw.clone(), l(1), l(2), l(3)]
+}
+
+/// The metronome click (accented on the bar).
+pub fn click(accent: bool) -> Sound {
+    let f = if accent { 1600.0 } else { 1100.0 };
+    let n = (SR * 0.03) as usize;
+    Arc::new((0..n).map(|k| {
+        let t = k as f64 / SR;
+        ((2.0 * std::f64::consts::PI * f * t).sin() * (-t / 0.006).exp() * 0.5) as f32
+    }).collect())
+}
+
+// ----------------------------------------------------------- chopping
+/// Sample chopping, the same method as the app's `chop.py`.
+pub mod chop {
+    use super::SR;
+    use std::path::{Path, PathBuf};
+
+    pub const HOP: usize = 256;
+    pub const WIN: usize = 512;
+    pub const THRESH: f64 = 0.15;
+    pub const FLOOR_DB: f64 = 50.0;
+    pub const SNAP: usize = 256;
+    pub const MAX_SLICES: usize = 16;
+    fn min_gap() -> usize { (SR * 0.05) as usize }
+
+    fn onset_strength(x: &[f32]) -> (Vec<f64>, Vec<f64>) {
+        let n = if x.len() >= WIN { (x.len() - WIN) / HOP + 1 } else { 1 };
+        let len = x.len().max((n - 1) * HOP + WIN);
+        let mut c = vec![0.0f64; len + 1];
+        for k in 0..len {
+            let v = x.get(k).copied().unwrap_or(0.0) as f64;
+            c[k + 1] = c[k] + v * v;
+        }
+        let e: Vec<f64> = (0..n).map(|k| c[k * HOP + WIN] - c[k * HOP]).collect();
+        let le: Vec<f64> = e.iter().map(|v| (v + 1e-10).log10()).collect();
+        let mut d = vec![0.0; n];
+        for k in 1..n {
+            d[k] = (le[k] - le[k - 1]).max(0.0);
+        }
+        (d, e)
+    }
+
+    pub fn snap(x: &[f32], pos: usize) -> usize {
+        if pos == 0 || x.len() < 2 {
+            return 0;
+        }
+        let lo = pos.saturating_sub(SNAP).max(1);
+        let hi = (pos + SNAP).min(x.len() - 1);
+        let (mut best, mut dist) = (pos, SNAP + 1);
+        for i in lo..=hi {
+            let (a, b) = (x[i - 1], x[i]);
+            if (a <= 0.0 && 0.0 < b) || (a >= 0.0 && 0.0 > b) || b == 0.0 {
+                let dd = i.abs_diff(pos);
+                if dd < dist {
+                    best = i;
+                    dist = dd;
+                }
+            }
+        }
+        best
+    }
+
+    pub fn transient_starts(x: &[f32], slices: usize) -> Vec<usize> {
+        let (d, e) = onset_strength(x);
+        let loud = e.iter().cloned().fold(0.0, f64::max);
+        let floor = loud * 10f64.powf(-FLOOR_DB / 10.0);
+        let mut cands: Vec<(f64, usize)> = vec![];
+        for k in 1..d.len() {
+            let nxt = if k + 1 < d.len() { d[k + 1] } else { -1.0 };
+            if d[k] > THRESH && d[k] >= d[k - 1] && d[k] > nxt && e[k] >= floor {
+                cands.push((d[k], k));
+            }
+        }
+        cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
+        let mut starts = vec![0usize];
+        for (_, k) in cands {
+            if starts.len() >= slices {
+                break;
+            }
+            let pos = k * HOP + WIN / 2;
+            if pos < x.len() && starts.iter().all(|&s| pos.abs_diff(s) >= min_gap()) {
+                starts.push(pos);
+            }
+        }
+        let mut out: Vec<usize> = starts.into_iter().map(|s| snap(x, s)).collect();
+        out.sort();
+        out
+    }
+
+    pub fn equal_starts(x: &[f32], slices: usize) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..slices).map(|k| snap(x, x.len() * k / slices)).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    pub fn chop(x: &[f32], slices: usize, transient: bool) -> Vec<Vec<f32>> {
+        let slices = slices.clamp(1, MAX_SLICES);
+        let starts = if transient { transient_starts(x, slices) } else { equal_starts(x, slices) };
+        let fade_out = (SR * 0.005) as usize;
+        let fade_in = (SR * 0.0005) as usize;
+        let mut out = vec![];
+        for (j, &a) in starts.iter().enumerate() {
+            let b = starts.get(j + 1).copied().unwrap_or(x.len());
+            if b < a + 2 {
+                continue;
+            }
+            let mut s = x[a..b].to_vec();
+            let n = s.len();
+            let f = fade_out.min(n / 2);
+            for k in 0..f {
+                s[n - f + k] *= 1.0 - k as f32 / (f - 1).max(1) as f32;
+            }
+            if a > 0 {
+                let g = fade_in.min(n / 2);
+                for k in 0..g {
+                    s[k] *= k as f32 / (g - 1).max(1) as f32;
+                }
+            }
+            out.push(s);
+        }
+        out
+    }
+
+    pub fn write_wav16(path: &Path, x: &[f32]) -> std::io::Result<()> {
+        let mut v = Vec::with_capacity(x.len() * 2);
+        for &s in x {
+            v.extend_from_slice(&((s as f64 * 32767.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes());
+        }
+        let sr = SR as u32;
+        let mut b = Vec::with_capacity(44 + v.len());
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + v.len() as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        for x in [1u16, 1] { b.extend_from_slice(&x.to_le_bytes()); }
+        b.extend_from_slice(&sr.to_le_bytes());
+        b.extend_from_slice(&(sr * 2).to_le_bytes());
+        for x in [2u16, 16] { b.extend_from_slice(&x.to_le_bytes()); }
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        b.extend_from_slice(&v);
+        std::fs::write(path, b)
+    }
+
+    pub fn safe_stem(name: &str) -> String {
+        let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let s: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || " _.-".contains(*c)).collect();
+        let s = s.trim_matches(|c| c == ' ' || c == '.').to_string();
+        let s = if s.is_empty() { "chop".to_string() } else { s };
+        s.chars().take(60).collect()
+    }
+
+    /// Chop and write the slices to <data dir>/chops/<stem>/<stem> NN.wav.
+    pub fn chop_to_files(x: &[f32], name: &str, folder: &Path, slices: usize, transient: bool) -> std::io::Result<Vec<PathBuf>> {
+        let stem = safe_stem(name);
+        let d = folder.join(&stem);
+        std::fs::create_dir_all(&d)?;
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for f in rd.flatten() {
+                if f.path().extension().is_some_and(|e| e == "wav") {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
+        let mut out = vec![];
+        for (k, s) in chop(x, slices, transient).iter().enumerate() {
+            let p = d.join(format!("{stem} {:02}.wav", k + 1));
+            write_wav16(&p, s)?;
+            out.push(p);
+        }
+        Ok(out)
+    }
+}
+
+const KIT_FIELDS: [&str; 10] =
+    ["name", "sample", "voice", "level", "tune", "decay", "pan", "choke", "midi_note", "dynamic"];
 
 pub fn saved_kits() -> Vec<(String, PathBuf)> {
     let mut out = vec![];
@@ -276,6 +503,53 @@ pub fn load_kit(name: &str) -> Option<Vec<Instrument>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soften_matches_moving_average() {
+        let x: Vec<f32> = (0..100).map(|k| ((k * 37) % 11) as f32 - 5.0).collect();
+        let y = soften(&x, 6);
+        assert!((y[10] - x[5..11].iter().sum::<f32>() / 6.0).abs() < 1e-5);
+        assert!((y[2] - x[0..3].iter().sum::<f32>() / 6.0).abs() < 1e-5);
+        assert_eq!(artic_layer(127), 0);
+        assert_eq!(artic_layer(100), 1);
+        assert_eq!(artic_layer(60), 2);
+        assert_eq!(artic_layer(20), 3);
+    }
+
+    #[test]
+    fn sr16_kit_is_dynamic() {
+        let k = builtin_kit("SR-16 style").unwrap();
+        assert!(k.iter().all(|i| i.dynamic));
+        assert!(builtin_kit("TR-808 style").unwrap().iter().all(|i| !i.dynamic));
+    }
+
+    #[test]
+    fn chop_finds_the_hits() {
+        let kick = builtin(0, "sr16/kick");
+        let snare = builtin(1, "sr16/snare");
+        let mut x = vec![0.0f32; 96000];
+        let hits = [0usize, 12000, 24000, 36000, 48000, 60000, 72000, 84000];
+        for (k, &h) in hits.iter().enumerate() {
+            let v = if k % 2 == 0 { &kick } else { &snare };
+            for (j, &s) in v.iter().take(9000).enumerate() {
+                x[h + j] += s * 0.8;
+            }
+        }
+        let starts = chop::transient_starts(&x, 16);
+        assert_eq!(starts.len(), hits.len());
+        for (s, h) in starts.iter().zip(hits) {
+            assert!(s.abs_diff(h) < 600, "{s} {h}");
+        }
+        let eq = chop::chop(&x, 8, false);
+        assert_eq!(eq.len(), 8);
+        assert_eq!(eq.iter().map(Vec::len).sum::<usize>(), x.len());
+        let dir = std::env::temp_dir().join(format!("bp-chop-{}", std::process::id()));
+        let files = chop::chop_to_files(&x, "my loop!.wav", &dir, 4, true).unwrap();
+        assert_eq!(files.len(), 4);
+        assert!(files[0].ends_with("my loop/my loop 01.wav"));
+        assert_eq!(load_wav(&files[1]).unwrap().len(), eq[0].len().max(1) * 0 + chop::chop(&x, 4, true)[1].len());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn bank_has_every_voice() {

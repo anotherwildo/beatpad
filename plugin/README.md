@@ -54,13 +54,21 @@ Things that work differently from the app:
   *Save project…* to move beats between the plugin and the app.
 - Steps with step settings (probability, ratchets, flams, tuning, decay) play
   as set; edit those settings in the app for now. A dot marks them.
+- **A/B variations, Perform mode, note repeat, 16 Levels, dynamic
+  articulation, the SR-16 style kit and sample chopping** all work as in the
+  app. Note repeat stays in time with Bitwig.
+- **Intro, outro and count-in** apply when BeatPad plays on its own (Bitwig
+  stopped). When Bitwig plays, Bitwig decides where the song starts and ends;
+  put the intro and outro patterns in the arrangement with the Pattern
+  parameter instead.
 
 ## The MPD218
 
 The same as the app (factory preset 1): bank A plays the pads, bank B edits
 steps of the selected sound, bank C picks patterns (12 per bank), with 13
-play/stop, 14 record, 15 fill and 16 shift. Knobs 2–5 set swing and the
-selected sound's level, tune and decay.
+play/stop, 14 record, 15 fill and 16 shift (Shift + 13 A/B, 14 note repeat,
+15 16 Levels). Knobs 2–5 set swing and the selected sound's level, tune and
+decay.
 
 ## Building
 
