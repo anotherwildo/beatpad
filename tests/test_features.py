@@ -179,7 +179,7 @@ def test_step_tune_and_decay_use_their_own_sound():
     b = e.buf_for(0, p.patterns[0].locks[(0, 0)])
     assert len(b) < len(e.bufs[0]) * 0.3      # an octave up and half the length
     e.prepare()
-    assert (0, 12.0, 0.5) in e.lock_bufs
+    assert (0, 12.0, 0.5, 0) in e.lock_bufs
 
 
 def test_track_length_makes_a_polyrhythm():

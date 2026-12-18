@@ -9,12 +9,43 @@ import threading
 import numpy as np
 
 from . import analog, sounds
-from .model import MAX_RATCHET, N_INST, N_PATTERNS, Project
+from .model import MAX_RATCHET, N_INST, N_PATTERNS, REPEAT_RATES, Project
 
 SR = sounds.SR
 MAX_VOICES = 64
 FADE = 96               # samples (2 ms) used when a sound is choked
 FLAM = int(SR * 0.018)  # the 909's flam: a soft grace hit, then the full hit 18 ms later
+CLICK = N_INST          # voice number used for the metronome click
+COUNT_IN_STEPS = 16     # one bar of 16ths
+# Dynamic articulation (as on the Alesis SR-16): softer hits play a darker
+# version of the sound. Velocity layers from hardest to softest, each a
+# moving-average low-pass of this many samples.
+ARTIC_WIDTHS = (1, 3, 6, 12)
+
+
+def artic_layer(vel: int) -> int:
+    """Which articulation layer a velocity plays (0 = brightest)."""
+    if vel >= 112:
+        return 0
+    if vel >= 80:
+        return 1
+    if vel >= 48:
+        return 2
+    return 3
+
+
+def soften(x: np.ndarray, width: int) -> np.ndarray:
+    """Causal moving average over `width` samples (a gentle low-pass)."""
+    if width <= 1:
+        return x
+    c = np.concatenate([np.zeros(width, np.float64), np.cumsum(x, dtype=np.float64)])
+    return ((c[width:] - c[:-width]) / width).astype(np.float32)
+
+
+def click_sound(accent: bool) -> np.ndarray:
+    t = np.arange(int(SR * 0.03)) / SR
+    f = 1600.0 if accent else 1100.0
+    return (np.sin(2 * np.pi * f * t) * np.exp(-t / 0.006) * 0.5).astype(np.float32)
 
 
 class Voice:
@@ -45,7 +76,8 @@ class Engine:
         self.p = project
         self.raw: list[np.ndarray] = [np.zeros(1, np.float32)] * N_INST
         self.bufs: list[np.ndarray] = [np.zeros(1, np.float32)] * N_INST
-        self.lock_bufs: dict[tuple, np.ndarray] = {}   # sounds re-tuned/shortened by a step
+        self.lock_bufs: dict[tuple, np.ndarray] = {}   # sounds re-tuned/shortened/softened
+        self.clicks = (click_sound(True), click_sound(False))
         self.voices: list[Voice] = []
         self.live: queue.Queue = queue.Queue()
         self.midi_out: queue.Queue = queue.Queue()  # (inst, velocity)
@@ -64,6 +96,17 @@ class Engine:
         self.in_fill = False
         self.main_pattern = 0    # the pattern a fill returns to
         self.skip: set = set()   # (inst, step) already played live while recording
+        self.after_fill: int | None = None   # A/B: the variation to go to after the fill
+        self.in_intro = False
+        self.after_intro = 0
+        self.in_outro = False
+        self.outro_req = False
+        self.before_outro = 0
+        self.counting = 0        # count-in steps still to go
+        # note repeat: pads held down (key -> [inst, vel, lk, next due sample])
+        self.repeat_on = False
+        self.held: dict = {}
+        self.clock_pos = 0.0     # samples rendered since play started
         # MIDI clock: follow another app's clock (e.g. the Ouroboros looper)
         self.follow = False
         self.ext_ticks = 0       # clock ticks since Start (24 per beat)
@@ -100,18 +143,24 @@ class Engine:
         inst = self.p.kit[i]
         self.bufs[i] = shape(self.raw[i], inst.tune, inst.decay)
         self.lock_bufs = {k: v for k, v in self.lock_bufs.items() if k[0] != i}
+        if inst.dynamic:
+            for k in range(1, len(ARTIC_WIDTHS)):
+                self.buf_for(i, None, k)
 
-    def buf_for(self, i: int, lk: dict | None) -> np.ndarray:
-        """The sound for instrument i, re-tuned / shortened by a step's settings."""
-        if not lk or (not lk.get("tune") and lk.get("decay") is None):
+    def buf_for(self, i: int, lk: dict | None, layer: int = 0) -> np.ndarray:
+        """The sound for instrument i, re-tuned / shortened by a step's settings
+        and softened for its articulation layer."""
+        plain = not lk or (not lk.get("tune") and lk.get("decay") is None)
+        if plain and layer == 0:
             return self.bufs[i]
         inst = self.p.kit[i]
+        lk = lk or {}
         tune = round(inst.tune + float(lk.get("tune", 0.0)), 2)
         decay = round(float(lk["decay"]) if lk.get("decay") is not None else inst.decay, 2)
-        key = (i, tune, decay)
+        key = (i, tune, decay, layer)
         b = self.lock_bufs.get(key)
         if b is None:
-            b = self.lock_bufs[key] = shape(self.raw[i], tune, decay)
+            b = self.lock_bufs[key] = shape(soften(self.raw[i], ARTIC_WIDTHS[layer]), tune, decay)
         return b
 
     def prepare(self, pattern=None) -> None:
@@ -119,22 +168,42 @@ class Engine:
         pats = [pattern] if pattern is not None else self.p.patterns
         for pat in pats:
             for (i, _), lk in list(pat.locks.items()):
-                self.buf_for(i, lk)
+                for k in (range(len(ARTIC_WIDTHS)) if self.p.kit[i].dynamic else (0,)):
+                    self.buf_for(i, lk, k)
 
     # --------------------------------------------------------- transport
-    def play(self) -> None:
+    def play(self, count_in: bool = False, intro: bool = True) -> None:
+        """Start from the top: the intro if there is one, after a bar of
+        count-in clicks if asked for."""
         with self.lock:
-            if self.in_fill:
-                self.p.current = self.main_pattern
+            self._restore()
             self.in_fill = self.fill_req = False
+            self.after_fill = None
             if self.p.song_mode and self.p.chain:
                 self.chain_pos = 0
                 self.p.current = self.p.chain[0]
+            start = self.p.current
+            if intro and 0 <= self.p.intro < N_PATTERNS and self.p.intro != start:
+                self.after_intro = start
+                self.p.current = self.p.intro
+                self.in_intro = True
+            self.counting = COUNT_IN_STEPS if count_in and not self.follow else 0
             self.next_step = 0
             self.tick = self.last_tick = 0
             self.countdown = 0.0
+            self.clock_pos = 0.0
             self.skip.clear()
             self.playing = True
+
+    def _restore(self) -> None:
+        """Leave a fill, intro or outro: back to the pattern it stood in for."""
+        if self.in_fill:
+            self.p.current = self.main_pattern
+        if self.in_intro:
+            self.p.current = self.after_intro
+        if self.in_outro:
+            self.p.current = self.before_outro
+        self.in_fill = self.in_intro = self.in_outro = self.outro_req = False
 
     def clock(self, kind: str, value: int = 0, now: float | None = None) -> None:
         """MIDI clock in: "tick", "start", "stop", "continue" or "spp" (16ths).
@@ -171,9 +240,48 @@ class Engine:
     def stop(self) -> None:
         self.playing = False
         self.recording = False
+        self.counting = 0
+        self._restore()
+        self.fill_req = False
+        self.after_fill = None
+
+    def request_stop(self) -> bool:
+        """Stop pressed: play the outro first if there is one (True), else stop
+        now (False). A second press while the outro is coming stops at once."""
+        if (self.playing and 0 <= self.p.outro < N_PATTERNS and not self.in_outro
+                and not self.outro_req and not self.counting):
+            self.outro_req = True
+            return True
+        self.stop()
+        return False
+
+    def switch_variation(self) -> bool:
+        """SR-16 style A/B: play the pattern's fill, then carry on with its other
+        variation (straight away if stopped; at the bar end if it has no fill)."""
+        base = self.main_pattern if self.in_fill else self.p.current
+        target = self.p.patterns[base].pair
+        if not 0 <= target < N_PATTERNS:
+            return False
+        if not self.playing:
+            self.p.current = target
+            return True
         if self.in_fill:
-            self.p.current = self.main_pattern
-        self.in_fill = self.fill_req = False
+            self.after_fill = target
+            return True
+        f = self.p.patterns[base].fill
+        if 0 <= f < N_PATTERNS and f != base:
+            self.fill_req = True
+            self.after_fill = target
+        else:
+            self.queued_pattern = target
+        return True
+
+    def variation(self) -> str:
+        """'A' or 'B' for the pattern playing (the lower number of a pair is A),
+        '' if it has no other variation."""
+        n = self.main_pattern if self.in_fill else self.p.current
+        b = self.p.patterns[n].pair
+        return "" if b < 0 else ("A" if n < b else "B")
 
     def queue_pattern(self, n: int) -> None:
         """Switch pattern at the end of the current bar (or now if stopped)."""
@@ -191,9 +299,19 @@ class Engine:
     def fill_release(self) -> None:
         self.fill_held = False
 
-    def hit(self, inst: int, vel: int, lk: dict | None = None) -> None:
-        """Pad played live (thread-safe). `lk`: play it with a step's settings."""
-        self.live.put((inst, vel, lk))
+    def hit(self, inst: int, vel: int, lk: dict | None = None, key=None) -> None:
+        """Pad played live (thread-safe). `lk`: play it with a step's settings.
+        `key`: the pad, if its release will follow (for note repeat)."""
+        self.live.put(("hit", inst, vel, lk, key))
+
+    def release(self, key) -> None:
+        """A pad given to hit() as `key` was let go."""
+        self.live.put(("release", key))
+
+    def repeat_interval(self) -> float:
+        """Samples between note repeats (straight, ignoring swing)."""
+        base = SR * 60.0 / max(20.0, self.tempo()) / 4
+        return base * REPEAT_RATES.get(self.p.repeat_rate, 1.0)
 
     def track_step(self, i: int) -> int:
         """Step that instrument i played last (each sound can loop at its own length)."""
@@ -207,16 +325,23 @@ class Engine:
             return kit[i].solo
         return not kit[i].mute
 
-    def _trigger(self, i: int, vel: int, offset: int, buf=None, boost: float = 1.0) -> None:
+    def _click(self, offset: int, accent: bool) -> None:
+        g = 0.6
+        self.voices.append(Voice(CLICK, self.clicks[0 if accent else 1], -offset, g, g))
+
+    def _trigger(self, i: int, vel: int, offset: int, lk: dict | None = None,
+                 boost: float = 1.0) -> None:
         inst = self.p.kit[i]
+        layer = artic_layer(min(127, int(vel * boost))) if inst.dynamic else 0
+        buf = self.buf_for(i, lk, layer)
         if inst.choke:
             for v in self.voices:
-                if (v.inst != i and self.p.kit[v.inst].choke == inst.choke
+                if (v.inst != i and v.inst < N_INST and self.p.kit[v.inst].choke == inst.choke
                         and -v.pos <= offset and v.choke_in is None):
                     v.choke_in = offset
         g = inst.level * (vel / 127.0) ** 1.4 * boost
         ang = (inst.pan + 1) * math.pi / 4
-        self.voices.append(Voice(i, self.bufs[i] if buf is None else buf, -offset,
+        self.voices.append(Voice(i, buf, -offset,
                                  g * math.cos(ang) * 1.41, g * math.sin(ang) * 1.41))
         if len(self.voices) > MAX_VOICES:
             self.voices.pop(0)
@@ -230,16 +355,30 @@ class Engine:
         sw = max(0.0, min(0.5, self.p.swing))
         return base * (1 + sw if step % 2 == 0 else 1 - sw)
 
-    def _advance_bar(self) -> bool:
-        """At the end of a bar: start or end a fill, take a queued pattern or move
-        along the song. Returns True if a different pattern starts."""
+    def _advance_bar(self) -> bool | None:
+        """At the end of a bar: end the intro, start or end a fill, start the
+        outro, take a queued pattern or move along the song. Returns True if a
+        different pattern starts, None if it's time to stop (the outro ended)."""
         before = self.p.current
+        if self.in_outro:
+            return None
+        if self.in_intro:
+            self.in_intro = False
+            self.p.current = self.after_intro
+            if not self.outro_req:
+                return self.p.current != before
+        switched = False
         if self.in_fill:
             if self.fill_held:
                 return False                       # keep playing the fill
             self.in_fill = False
-            self.p.current = self.main_pattern
-        elif self.fill_req:
+            if self.after_fill is not None:
+                self.p.current = self.after_fill
+                self.after_fill = None
+                switched = True
+            else:
+                self.p.current = self.main_pattern
+        elif self.fill_req and not self.outro_req:
             self.fill_req = False
             f = self.p.patterns[self.p.current].fill
             if 0 <= f < N_PATTERNS and f != self.p.current:
@@ -247,6 +386,20 @@ class Engine:
                 self.p.current = f
                 self.in_fill = True
                 return True
+            if self.after_fill is not None:        # no fill after all: switch now
+                self.p.current = self.after_fill
+                self.after_fill = None
+                switched = True
+        if self.outro_req:
+            self.outro_req = False
+            if 0 <= self.p.outro < N_PATTERNS:
+                self.before_outro = self.p.current
+                self.p.current = self.p.outro
+                self.in_outro = True
+                return True
+            return None
+        if switched:
+            return self.p.current != before
         if self.queued_pattern is not None:
             self.p.current = self.queued_pattern
             self.queued_pattern = None
@@ -275,17 +428,18 @@ class Engine:
                 continue
             if lk.get("prob", 100) < 100 and self.rng.random() * 100 >= lk["prob"]:
                 continue
-            buf = self.buf_for(i, lk)
             n = max(1, min(MAX_RATCHET, int(lk.get("ratchet", 1))))
             for k in range(n):
                 at = offset + int(k * step_len / n)
                 v = vel if k == 0 else max(1, int(vel * (0.9 - 0.08 * k)))
                 if k == 0 and lk.get("flam"):
-                    self._trigger(i, max(1, int(vel * 0.55)), at, buf, boost)
+                    self._trigger(i, max(1, int(vel * 0.55)), at, lk, boost)
                     at += FLAM
-                self._trigger(i, v, at, buf, boost)
+                self._trigger(i, v, at, lk, boost)
 
-    def _record(self, inst: int, vel: int) -> None:
+    def _record(self, inst: int, vel: int, lk: dict | None = None) -> None:
+        if self.counting or self.in_intro or self.in_outro:
+            return
         pat = self.p.patterns[self.p.current]
         if self.countdown > self._step_len(self.step) / 2:
             t = self.last_tick                 # closer to the step that just played
@@ -295,19 +449,28 @@ class Engine:
             s = t % pat.length_of(inst)
             self.skip.add((inst, s))
         pat.steps[inst, s] = max(1, min(127, vel))
+        if lk and lk.get("tune"):
+            pat.set_lock(inst, s, tune=float(lk["tune"]))
 
     # ------------------------------------------------------------- render
     def render(self, n: int) -> np.ndarray:
         out = np.zeros((n, 2), np.float32)
         with self.lock:
             while not self.live.empty():
-                inst, vel, lk = self.live.get_nowait()
-                if lk:
-                    self._trigger(inst, vel, 0, self.buf_for(inst, lk))
+                ev = self.live.get_nowait()
+                if ev[0] == "release":
+                    self.held.pop(ev[1], None)
                     continue
-                self._trigger(inst, vel, 0)
+                _, inst, vel, lk, key = ev
+                self._trigger(inst, vel, 0, lk)
                 if self.playing and self.recording:
-                    self._record(inst, vel)
+                    self._record(inst, vel, lk)
+                if key is not None:
+                    iv = self.repeat_interval()
+                    due = (math.floor(self.clock_pos / iv) + 1) * iv if self.playing \
+                        else self.clock_pos + iv
+                    self.held[key] = [inst, vel, lk, due]
+            self._repeats(n)
             if self.playing:
                 pos = 0.0
                 while True:
@@ -319,17 +482,29 @@ class Engine:
                             self.countdown = 32.0
                         elif due - self.ext_fired >= 2:
                             self.ext_fired = due
-                    if self.countdown <= 0:
+                    if self.countdown <= 0 and self.counting:
+                        k = COUNT_IN_STEPS - self.counting
+                        if k % 4 == 0:
+                            self._click(int(pos), k == 0)
+                        self.counting -= 1
+                        self.countdown += self._step_len(k)
+                    elif self.countdown <= 0:
                         if self.follow:
                             self.ext_fired += 1
                         pat = self.p.patterns[self.p.current]
                         if self.next_step >= pat.length:
                             self.next_step = 0
-                            if self._advance_bar():
+                            adv = self._advance_bar()
+                            if adv is None:         # the outro has ended
+                                self.stop()
+                                break
+                            if adv:
                                 self.tick = 0
                         self.step = self.next_step
                         self.last_tick = self.tick
                         self._fire(int(pos))
+                        if self.recording and self.p.click and self.step % 4 == 0:
+                            self._click(int(pos), self.step % 16 == 0)
                         self.countdown += self._step_len(self.step)
                         self.next_step += 1
                         self.tick += 1
@@ -339,8 +514,25 @@ class Engine:
                     pos += self.countdown
                     self.countdown = 0
             self._mix(out, n)
+            self.clock_pos += n
         np.tanh(out * self.p.master * 1.2, out=out)
         return out
+
+    def _repeats(self, n: int) -> None:
+        """Note repeat: retrigger held pads on the repeat grid."""
+        if not self.held:
+            return
+        iv = self.repeat_interval()
+        end = self.clock_pos + n
+        for h in self.held.values():
+            inst, vel, lk, due = h
+            while due < end:
+                if self.repeat_on:
+                    self._trigger(inst, vel, max(0, int(due - self.clock_pos)), lk)
+                    if self.playing and self.recording:
+                        self._record(inst, vel, lk)
+                due += iv
+            h[3] = due
 
     def _mix(self, out: np.ndarray, n: int) -> None:
         keep = []
@@ -376,7 +568,7 @@ class Engine:
         saved = (self.playing, self.recording, list(self.voices), self.p.current)
         self.voices = []
         self.prepare()
-        self.play()
+        self.play(intro=False)
         steps = 0
         if self.p.song_mode and self.p.chain:
             steps = sum(self.p.patterns[c].length for c in self.p.chain) * bars
