@@ -19,12 +19,12 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
                                QMessageBox, QPushButton, QSizePolicy, QSlider,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import analog, kits, sounds
+from . import analog, chop, kits, sounds
 from .controller import KNOBS, Controller
 from .engine import Engine
 from .model import (ACCENT_VEL, APP_ID, APP_NAME, BANK_NAMES, BANK_SIZE,
-                    DEFAULT_VEL, MAX_RATCHET, MAX_STEPS, N_BANKS, N_INST,
-                    N_PATTERNS, Project, data_dir, format_chain, parse_chain,
+                    DEFAULT_VEL, LEVELS, MAX_RATCHET, MAX_STEPS, N_BANKS, N_INST,
+                    N_PATTERNS, REPEAT_RATES, Project, data_dir, format_chain, parse_chain,
                     pattern_label, starter_project)
 
 HERE = Path(__file__).resolve().parent
@@ -102,14 +102,18 @@ PAD_GUIDE = """<h3>Using the MPD218</h3>
 <p>Switch banks with the MPD218's <b>Pad Bank</b> button.</p>
 <p><b>Bank A – play.</b> Each pad plays its sound (pad 1 is bottom-left). The pad you hit
 last becomes the <i>selected</i> sound. While recording, your hits are written into the
-pattern on the nearest step.</p>
+pattern on the nearest step (after a bar of count-in if you start recording from stop).
+With <b>note repeat</b> on, a held pad repeats in time. With <b>16 Levels</b> on, the pads
+play the selected sound at 16 velocities or 16 pitches. In <b>Perform</b> mode, the pads
+pick patterns 1–16 of the bank instead, switching at the end of the bar.</p>
 <p><b>Bank B – step edit.</b> Pads 1–16 are steps 1–16 for the selected sound: hit a pad
 to add or remove that step, like a classic drum machine. For patterns longer than 16 steps,
 choose which 16 the pads edit with the Steps buttons on screen.</p>
 <p><b>Bank C – patterns & transport.</b></p>
 <ul>
 <li>Pads 1–12 pick patterns 1–12 of the pattern bank you're in (it switches at the end of the bar).</li>
-<li>Pad 13 play/stop · 14 record.</li>
+<li>Pad 13 play/stop (with an outro set, stop plays it first; press again to stop at once)
+· 14 record.</li>
 <li>Pad 15 <b>fill</b>: hold it and the pattern's fill plays from the next bar until you let go.
 Tap it for a one-bar fill.</li>
 <li>Pad 16: tap it a few times for <b>tap tempo</b>. Hold it as <b>Shift</b>:
@@ -117,7 +121,10 @@ Tap it for a one-bar fill.</li>
 <br>Shift + 5 / 6: copy / paste the pattern
 <br>Shift + 7: clear the selected sound
 <br>Shift + 8: double the pattern's length
-<br>Shift + 9–12: patterns 13–16 of the bank</li>
+<br>Shift + 9–12: patterns 13–16 of the bank
+<br>Shift + 13: switch between the A and B variations (through the fill)
+<br>Shift + 14: note repeat on / off
+<br>Shift + 15: 16 Levels off → velocity → tune</li>
 </ul>
 <p><b>Knobs:</b> K1 tempo · K2 swing · K3 level · K4 tune · K5 decay (for the selected
 sound) · K6 master volume.</p>
@@ -464,8 +471,39 @@ class PadMirror(QWidget):
         super().__init__()
         self.win = win
         self.flash: dict[int, int] = {}
+        self.down = -1
         self.setFixedHeight(268)
         self.setMinimumWidth(240)
+        self.setToolTip("Click a pad to play it (hold it down for note repeat)")
+
+    def _pad_at(self, pos) -> int:
+        s = min(self.width(), self.height()) / 4
+        x = pos.x() - (self.width() - 4 * s) / 2
+        col, row = int(x // s), int(pos.y() // s)
+        if not (0 <= col < 4 and 0 <= row < 4):
+            return -1
+        return (3 - row) * 4 + col
+
+    def mousePressEvent(self, e):
+        i = self._pad_at(e.position())
+        if i >= 0:
+            self.down = i
+            self.win.ctl.pad(i, DEFAULT_VEL)
+
+    def mouseReleaseEvent(self, e):
+        if self.down >= 0:
+            self.win.ctl.pad_off(self.down)
+            self.down = -1
+
+    def label(self, i: int) -> str:
+        p = self.win.p
+        if p.mode == "perform":
+            return pattern_label(self.win.ctl.bank * BANK_SIZE + i)
+        if p.levels == "velocity":
+            return f"vel {8 * (i + 1) - 1}"
+        if p.levels == "tune":
+            return f"{i - 8:+d} st" if i != 8 else "0 st"
+        return p.kit[i].name
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -488,9 +526,41 @@ class PadMirror(QWidget):
             p.drawRoundedRect(r, 6, 6)
             p.setPen(QColor("#111") if hot else pal.color(QPalette.WindowText))
             p.drawText(r.adjusted(4, 4, -4, -4), Qt.AlignLeft | Qt.AlignTop, str(i + 1))
-            p.drawText(r.adjusted(4, 4, -4, -4), Qt.AlignCenter | Qt.TextWordWrap,
-                       self.win.p.kit[i].name)
+            p.drawText(r.adjusted(4, 4, -4, -4), Qt.AlignCenter | Qt.TextWordWrap, self.label(i))
         p.end()
+
+
+class ChopDialog(QDialog):
+    def __init__(self, win, name: str, seconds: float):
+        super().__init__(win)
+        self.setWindowTitle("Chop a sample")
+        f = QFormLayout(self)
+        f.addRow(QLabel(f"<b>{name}</b> ({seconds:.1f} s)"))
+        self.slices = QSpinBox()
+        self.slices.setRange(2, chop.MAX_SLICES)
+        self.slices.setValue(16)
+        f.addRow("Slices (at most):", self.slices)
+        self.mode = QComboBox()
+        self.mode.addItem("At each hit (transients)", "transient")
+        self.mode.addItem("Equal lengths", "equal")
+        f.addRow("Cut:", self.mode)
+        self.first = QSpinBox()
+        self.first.setRange(1, N_INST)
+        self.first.setValue(1)
+        f.addRow("Starting at pad:", self.first)
+        note = QLabel("The slices replace the sounds on those pads. They're saved in "
+                      "BeatPad's folder, so the project keeps them.")
+        note.setWordWrap(True)
+        note.setForegroundRole(QPalette.PlaceholderText)
+        f.addRow(note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Chop")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def values(self):
+        return self.slices.value(), self.mode.currentData(), self.first.value() - 1
 
 
 class SettingsDialog(QDialog):
@@ -744,6 +814,85 @@ class MainWindow(QMainWindow):
         tools.addWidget(self.chain)
         root.addLayout(tools)
 
+        # SR-16 and MPC style playing
+        perf = QHBoxLayout()
+        perf.addWidget(QLabel("Mode"))
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Compose", "compose")
+        self.mode_combo.addItem("Perform", "perform")
+        self.mode_combo.setToolTip("Compose: the pads play sounds. Perform: the pads pick "
+                                   "patterns of the bank, switching at the end of the bar.")
+        self.mode_combo.currentIndexChanged.connect(self._set_mode)
+        perf.addWidget(self.mode_combo)
+        perf.addSpacing(10)
+        self.ab_btn = QPushButton("A/B")
+        self.ab_btn.setMinimumWidth(64)
+        self.ab_btn.setToolTip("Switch to the other variation of this pattern, through its fill "
+                               "if it has one (or press B)")
+        self.ab_btn.setShortcut("B")
+        self.ab_btn.clicked.connect(lambda: self.ctl.switch_variation())
+        perf.addWidget(self.ab_btn)
+        self.b_combo = QComboBox()
+        self.b_combo.addItem("No B", -1)
+        for n in range(N_PATTERNS):
+            self.b_combo.addItem(pattern_label(n), n)
+        self.b_combo.setToolTip("This pattern's other variation")
+        self.b_combo.currentIndexChanged.connect(self._set_pair)
+        perf.addWidget(self.b_combo)
+        make_b = QPushButton("Make B")
+        make_b.setToolTip("Copy this pattern (and its fill) into the next empty slot as its "
+                          "B variation, ready to change")
+        make_b.clicked.connect(self.make_variation)
+        perf.addWidget(make_b)
+        perf.addSpacing(10)
+        self.intro_combo, self.outro_combo = QComboBox(), QComboBox()
+        for label, combo, key in (("Intro", self.intro_combo, "intro"),
+                                  ("Outro", self.outro_combo, "outro")):
+            combo.addItem("None", -1)
+            for n in range(N_PATTERNS):
+                combo.addItem(pattern_label(n), n)
+            combo.currentIndexChanged.connect(
+                lambda _=0, c=combo, k=key: setattr(self.p, k, c.currentData()))
+            perf.addWidget(QLabel(label))
+            perf.addWidget(combo)
+        self.intro_combo.setToolTip("Played once when you press Play")
+        self.outro_combo.setToolTip("Stop plays this to the end of its bar first "
+                                    "(press Stop again to stop at once)")
+        perf.addSpacing(10)
+        self.count_in = QCheckBox("Count-in")
+        self.count_in.setToolTip("A bar of clicks before recording starts from stop")
+        self.count_in.toggled.connect(lambda on: setattr(self.p, "count_in", on))
+        self.click = QCheckBox("Click")
+        self.click.setToolTip("A metronome while recording")
+        self.click.toggled.connect(lambda on: setattr(self.p, "click", on))
+        perf.addWidget(self.count_in)
+        perf.addWidget(self.click)
+        perf.addSpacing(10)
+        self.repeat_btn = QPushButton("Note repeat")
+        self.repeat_btn.setCheckable(True)
+        self.repeat_btn.setToolTip("Held pads repeat at the rate chosen, in time (MPC style)")
+        self.repeat_btn.toggled.connect(self._set_repeat)
+        self.repeat_btn.setStyleSheet(f"QPushButton:checked {{ background: {ACCENT}; color: #111; }}")
+        self.rate_combo = QComboBox()
+        for r in REPEAT_RATES:
+            self.rate_combo.addItem(r, r)
+        self.rate_combo.currentIndexChanged.connect(
+            lambda _: setattr(self.p, "repeat_rate", self.rate_combo.currentData()))
+        perf.addWidget(self.repeat_btn)
+        perf.addWidget(self.rate_combo)
+        perf.addSpacing(10)
+        perf.addWidget(QLabel("16 Levels"))
+        self.levels_combo = QComboBox()
+        for v, label in zip(LEVELS, ("Off", "Velocity", "Tune")):
+            self.levels_combo.addItem(label, v)
+        self.levels_combo.setToolTip("The 16 pads play the selected sound at 16 velocities "
+                                     "or 16 pitches (MPC style)")
+        self.levels_combo.currentIndexChanged.connect(
+            lambda _: setattr(self.p, "levels", self.levels_combo.currentData()) or self.pads.update())
+        perf.addWidget(self.levels_combo)
+        perf.addStretch()
+        root.addLayout(perf)
+
         mid = QHBoxLayout()
         left = QVBoxLayout()
         pages = QHBoxLayout()
@@ -808,6 +957,10 @@ class MainWindow(QMainWindow):
         self.note_spin.valueChanged.connect(
             lambda v: setattr(self.p.kit[self.ctl.selected], "midi_note", v))
         f.addRow("MIDI out note:", self.note_spin)
+        self.dynamic = QCheckBox("Dynamic articulation")
+        self.dynamic.setToolTip("Softer hits sound darker as well as quieter, like the Alesis SR-16")
+        self.dynamic.toggled.connect(self._set_dynamic)
+        f.addRow(self.dynamic)
         row = QHBoxLayout()
         load = QPushButton(QIcon.fromTheme("document-open"), "Load sample…")
         load.clicked.connect(self.load_sample)
@@ -816,6 +969,11 @@ class MainWindow(QMainWindow):
         row.addWidget(load)
         row.addWidget(builtin)
         f.addRow(row)
+        chop_btn = QPushButton(QIcon.fromTheme("edit-cut"), "Chop a sample onto pads…")
+        chop_btn.setToolTip("Cut a loop into slices at its hits (or evenly) and put one "
+                            "slice on each pad, MPC style")
+        chop_btn.clicked.connect(self.chop_sample)
+        f.addRow(chop_btn)
         self.sample_lbl = QLabel()
         self.sample_lbl.setForegroundRole(QPalette.PlaceholderText)
         self.sample_lbl.setWordWrap(True)
@@ -826,7 +984,7 @@ class MainWindow(QMainWindow):
         pl = QVBoxLayout(pb)
         self.pads = PadMirror(self)
         pl.addWidget(self.pads)
-        legend = QLabel("Bank <b>A</b> play · <b>B</b> steps · <b>C</b> patterns · "
+        legend = QLabel("Click to play · Bank <b>A</b> play · <b>B</b> steps · <b>C</b> patterns · "
                         "<a href='#'>guide</a>")
         legend.setTextFormat(Qt.RichText)
         legend.linkActivated.connect(lambda _: self.pad_guide())
@@ -844,6 +1002,90 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.ctrl_lbl)
         self.set_page(0)
         self._sync_pattern_ui()
+        self._sync_modes()
+
+    def _sync_modes(self):
+        p = self.p
+        for w, v in ((self.mode_combo, self.mode_combo.findData(p.mode)),
+                     (self.intro_combo, self.intro_combo.findData(p.intro)),
+                     (self.outro_combo, self.outro_combo.findData(p.outro)),
+                     (self.rate_combo, self.rate_combo.findData(p.repeat_rate)),
+                     (self.levels_combo, self.levels_combo.findData(p.levels))):
+            w.blockSignals(True)
+            w.setCurrentIndex(max(0, v))
+            w.blockSignals(False)
+        for w, v in ((self.count_in, p.count_in), (self.click, p.click),
+                     (self.repeat_btn, self.engine.repeat_on)):
+            w.blockSignals(True)
+            w.setChecked(v)
+            w.blockSignals(False)
+        self.pads.update()
+
+    def _set_mode(self, _):
+        self.p.mode = self.mode_combo.currentData()
+        self.pads.update()
+
+    def _set_repeat(self, on):
+        self.engine.repeat_on = on
+
+    def _set_pair(self, _):
+        cur = self.engine.main_pattern if self.engine.in_fill else self.p.current
+        pat = self.p.patterns[cur]
+        old, new = pat.pair, self.b_combo.currentData()
+        if new == cur:
+            new = -1
+        if 0 <= old < N_PATTERNS and self.p.patterns[old].pair == cur:
+            self.p.patterns[old].pair = -1
+        pat.pair = new
+        if new >= 0:
+            other = self.p.patterns[new]
+            if 0 <= other.pair < N_PATTERNS and other.pair != cur:
+                self.p.patterns[other.pair].pair = -1
+            other.pair = cur
+        self._sync_pattern_ui()
+
+    def make_variation(self):
+        cur = self.engine.main_pattern if self.engine.in_fill else self.p.current
+        n = self.p.make_variation(cur)
+        if n < 0:
+            QMessageBox.information(self, APP_NAME, "There's no empty pattern slot left for a B variation.")
+            return
+        self.engine.prepare(self.p.patterns[n])
+        self.statusBar().showMessage(f"{pattern_label(n)} is now the B variation of "
+                                     f"{pattern_label(cur)}", 4000)
+        self._sync_pattern_ui()
+
+    def _set_dynamic(self, on):
+        i = self.ctl.selected
+        self.p.kit[i].dynamic = on
+        self.engine.reshape(i)
+        self.engine.prepare()
+
+    def chop_sample(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Chop a sample", str(Path.home()),
+                                              "WAV files (*.wav *.WAV)")
+        if not path:
+            return
+        try:
+            x = sounds.load_wav(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't load that file:\n{e}")
+            return
+        dlg = ChopDialog(self, Path(path).name, len(x) / sounds.SR)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        slices, mode, first = dlg.values()
+        paths = chop.chop_to_files(x, Path(path).name, data_dir() / "chops", slices, mode)
+        changed = chop.assign(self.p.kit, paths, first)
+        for i in changed:
+            self.engine.load_sound(i)
+        self.engine.prepare()
+        self.p.kit_name = self.p.kit_name if self.p.kit_name.endswith("(edited)") \
+            else f"{self.p.kit_name} (edited)"
+        self.statusBar().showMessage(f"{len(changed)} slices on pads {first + 1}–"
+                                     f"{first + len(changed)}", 5000)
+        if changed:
+            self.select(changed[0], audition=True)
 
     def _menu(self):
         m = self.menuBar().addMenu("&File")
@@ -872,7 +1114,8 @@ class MainWindow(QMainWindow):
                               ("Move steps &earlier", "Ctrl+Left", lambda: self.shift_pattern(-1)),
                               ("Move steps &later", "Ctrl+Right", lambda: self.shift_pattern(1)),
                               (None, None, None),
-                              ("&Make fill", None, self.make_fill)):
+                              ("&Make fill", None, self.make_fill),
+                              ("Make &B variation", None, self.make_variation)):
             if text is None:
                 pm.addSeparator()
                 continue
@@ -1011,8 +1254,19 @@ class MainWindow(QMainWindow):
                 style += f"QPushButton:checked {{ background: {BLUE}; color: white; font-weight: bold; }}"
             b.setStyleSheet(style)
         pat = self.pattern
-        state = f"  · fill (back to {pattern_label(self.engine.main_pattern)})" \
-            if self.engine.in_fill else ""
+        e = self.engine
+        state = f"  · fill (then {pattern_label(e.after_fill)})" if e.in_fill and e.after_fill is not None \
+            else f"  · fill (back to {pattern_label(e.main_pattern)})" if e.in_fill \
+            else "  · intro" if e.in_intro else "  · outro" if e.in_outro \
+            else "  · outro next" if e.outro_req else ""
+        if e.counting:
+            state += "  · count-in"
+        ab = e.variation()
+        self.ab_btn.setText(f"A/B · {ab}" if ab else "A/B")
+        base = e.main_pattern if e.in_fill else cur
+        self.b_combo.blockSignals(True)
+        self.b_combo.setCurrentIndex(max(0, self.b_combo.findData(self.p.patterns[base].pair)))
+        self.b_combo.blockSignals(False)
         self.cur_lbl.setText(f"{pattern_label(cur)}{state}")
         self.fill_btn.setStyleSheet(
             f"QPushButton {{ background: {ACCENT}; color: #111; font-weight: bold; }}"
@@ -1138,6 +1392,9 @@ class MainWindow(QMainWindow):
             w.setValue(v)
             w.blockSignals(False)
         self.sample_lbl.setText(voice_label(inst))
+        self.dynamic.blockSignals(True)
+        self.dynamic.setChecked(inst.dynamic)
+        self.dynamic.blockSignals(False)
 
     def _inst_param(self, key, v):
         i = self.ctl.selected
@@ -1248,16 +1505,11 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- transport
     def toggle_play(self):
-        if self.engine.playing:
-            self.engine.stop()
-        else:
-            self.engine.play()
+        self.ctl.play_stop()
         self._sync_transport()
 
     def toggle_rec(self):
-        self.engine.recording = not self.engine.recording
-        if self.engine.recording and not self.engine.playing:
-            self.engine.play()
+        self.ctl.record()
         self._sync_transport()
 
     def _sync_transport(self):
@@ -1300,6 +1552,8 @@ class MainWindow(QMainWindow):
                 self.master.setValue(int(self.p.master * 100))
                 self.master.blockSignals(False)
                 self._load_inst_panel()
+            elif kind == "modes":
+                self._sync_modes()
             if kind in ("pattern", "bank", "fill"):
                 self._sync_pattern_ui()
                 self._load_inst_panel()
@@ -1316,13 +1570,16 @@ class MainWindow(QMainWindow):
             self._load_inst_panel()
         elif self.engine.in_fill != self._shown[2] or self.ctl.bank != self._shown[1]:
             self._sync_pattern_ui()
+        e = self.engine
         if self.engine.playing:
             pat = self.pattern
             if self.follow.isChecked() and self._span(pat) > 16:
                 pg = self.engine.track_step(self.ctl.selected) // 16
                 if pg != self.grid.page and self.page_btns[pg].isEnabled():
                     self.set_page(pg)
-        if self.engine.recording:
+        state = (e.in_intro, e.in_outro, e.outro_req, e.counting > 0, e.after_fill)
+        if self.engine.recording or state != getattr(self, "_perf_state", None):
+            self._perf_state = state
             self._sync_pattern_ui()
         self.grid.update()
         self.pads.update()
@@ -1403,6 +1660,7 @@ class MainWindow(QMainWindow):
         self.chain.setText(format_chain(self.p.chain))
         self._sync_transport()
         self._sync_pattern_ui()
+        self._sync_modes()
         self._load_inst_panel()
 
     def open(self):
