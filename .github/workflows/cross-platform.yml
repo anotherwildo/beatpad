@@ -1,0 +1,44 @@
+# Builds the shared engine (beatpad-core) and the plugin on Linux and macOS,
+# and checks that beatpad-core still compiles for iPhone/iPad, so Ouroboros,
+# Ouroboros Studio and any Mac or iOS version can keep using it.
+name: Cross-platform
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  core:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p beatpad-core --release
+
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: cargo build -p beatpad-core --release --target aarch64-apple-ios
+
+  plugin-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release

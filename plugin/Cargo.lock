@@ -333,9 +333,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "beatpad-core"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "beatpad_plugin"
 version = "0.2.0"
 dependencies = [
+ "beatpad-core",
  "flate2",
  "nih_plug",
  "nih_plug_egui",
