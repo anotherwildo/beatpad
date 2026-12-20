@@ -23,6 +23,7 @@ from . import analog, chop, kits, sounds
 from .controller import KNOBS, Controller
 from .engine import Engine
 from .support import add_support_actions
+from .tutor import add_tutor_action
 from .model import (ACCENT_VEL, APP_ID, APP_NAME, BANK_NAMES, BANK_SIZE,
                     DEFAULT_VEL, LEVELS, MAX_RATCHET, MAX_STEPS, N_BANKS, N_INST,
                     N_PATTERNS, REPEAT_RATES, Project, data_dir, format_chain, parse_chain,
@@ -1158,6 +1159,7 @@ class MainWindow(QMainWindow):
             "chains and live recording.</p><p>The machine kits are modeled from how the "
             "original circuits make their sounds; they aren't samples of the real machines.</p>"))
         h.addAction(a)
+        add_tutor_action(h, self, APP_NAME, "beatpad", "beatpad")
         add_support_actions(h, self, APP_NAME)
 
     def _fill_kit_menu(self):
