@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beatpad"
-version = "0.3.0"
+version = "0.4.0"
 description = "A drum machine for the Akai MPD218 on Linux, with analog-modeled classic kits."
 readme = "README.md"
 license = { text = "MIT" }
