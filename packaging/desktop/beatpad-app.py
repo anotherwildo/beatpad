@@ -44,6 +44,7 @@ def selftest() -> int:
               "PortAudio": bool(sounddevice.get_portaudio_version()[1]),
               "RtMidi": bool(rtmidi.get_compiled_api()) and bool(midi_portable.Midi)}
     win.close()
+    win._tutor.stop()
     bad = [k for k, ok in checks.items() if not ok]
     text = f"BeatPad {__version__}: " + (f"FAILED: {', '.join(bad)}" if bad else "all good")
     say(text)
