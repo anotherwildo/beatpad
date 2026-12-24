@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [mac-windows]
   # a release published after its tag was pushed still gets its downloads
   release:
     types: [published]
