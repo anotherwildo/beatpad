@@ -146,3 +146,22 @@ def test_menu_action_and_a_session(ollama, qtbot=None):
     assert len(FakeOllama.seen[-1]["messages"]) == 4      # system + first exchange + new
     dlg.close()
     spin(0.2)
+
+
+def test_quitting_waits_for_a_check_that_is_still_running(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+    from beatpad import tutor
+    app = QApplication.instance() or QApplication([])
+
+    def slow(_self):
+        time.sleep(0.5)
+        return {"available": False, "models": [], "model": ""}
+
+    monkeypatch.setattr(tutor.Ollama, "status", slow)
+    win = QMainWindow()
+    t = tutor.add_tutor_action(win.menuBar().addMenu("Help"), win, "BeatPad", "beatpad", "beatpad")
+    assert t._probe.isRunning()
+    app.aboutToQuit.emit()
+    assert not t._probe.isRunning()

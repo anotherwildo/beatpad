@@ -9,7 +9,11 @@ description = "A drum machine for the Akai MPD218 on Linux, with analog-modeled 
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-dependencies = ["alsa-midi>=1.0", "PySide6>=6.5", "numpy", "sounddevice"]
+dependencies = [
+    "alsa-midi>=1.0; sys_platform == 'linux'",
+    "python-rtmidi>=1.5; sys_platform != 'linux'",
+    "PySide6>=6.5", "numpy", "sounddevice",
+]
 urls = { Homepage = "https://williammaitland.net/apps.html#beatpad", Source = "https://github.com/anotherwildo/beatpad" }
 
 [project.gui-scripts]

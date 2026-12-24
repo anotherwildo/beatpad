@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import threading
 import time
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
 from . import analog, chop, kits, sounds
 from .controller import KNOBS, Controller
 from .engine import Engine
+from .paths import config_base
 from .support import add_support_actions
 from .tutor import add_tutor_action
 from .model import (ACCENT_VEL, APP_ID, APP_NAME, BANK_NAMES, BANK_SIZE,
@@ -614,14 +614,13 @@ class SettingsDialog(QDialog):
 
 # ----------------------------------------------------------- MIDI clock prefs
 def _clock_prefs_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return Path(base) / "beatpad" / "clock.json"
+    return config_base() / "beatpad" / "clock.json"
 
 
 def load_clock_prefs() -> dict:
     prefs = {"send": True, "follow": False}
     try:
-        prefs.update({k: bool(v) for k, v in json.loads(_clock_prefs_path().read_text()).items()
+        prefs.update({k: bool(v) for k, v in json.loads(_clock_prefs_path().read_text(encoding="utf-8")).items()
                       if k in prefs})
     except (OSError, ValueError):
         pass
@@ -632,7 +631,7 @@ def save_clock_prefs(prefs: dict) -> None:
     try:
         p = _clock_prefs_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(prefs))
+        p.write_text(json.dumps(prefs), encoding="utf-8")
     except OSError:
         pass
 
@@ -1153,8 +1152,8 @@ class MainWindow(QMainWindow):
         h.addAction(a)
         a = QAction("About", self)
         a.triggered.connect(lambda: QMessageBox.about(
-            self, APP_NAME, f"<h3>{APP_NAME}</h3><p>A drum machine for the Akai MPD218 on "
-            "Linux, with analog-modeled kits in the style of the TR-808, TR-909, CR-78 and "
+            self, APP_NAME, f"<h3>{APP_NAME}</h3><p>A drum machine for MIDI pads such as "
+            "the Akai MPD218, with analog-modeled kits in the style of the TR-808, TR-909, CR-78 and "
             "LinnDrum, your own samples, 64 patterns with fills, per-step settings, song "
             "chains and live recording.</p><p>The machine kits are modeled from how the "
             "original circuits make their sounds; they aren't samples of the real machines.</p>"))
@@ -1749,11 +1748,15 @@ def main(argv=None) -> int:
     from .audio import Audio
     midi_factory = None
     if "--demo" not in argv:
-        from .midi import Midi
+        if sys.platform.startswith("linux"):
+            from .midi import Midi
+        else:
+            from .midi_portable import Midi
         midi_factory = Midi
     win = MainWindow(project, Audio, midi_factory)
     win.show()
     if win.audio and not win.audio.stream:
         QMessageBox.warning(win, APP_NAME, "No sound output could be opened:\n"
-                            f"{win.audio.error}\n\nIs PortAudio installed (sudo dnf install portaudio)?")
+                            f"{win.audio.error}" + ("\n\nIs PortAudio installed (sudo dnf install portaudio)?"
+                                                    if sys.platform.startswith("linux") else ""))
     return app.exec()

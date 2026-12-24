@@ -1,7 +1,7 @@
 # BeatPad
 
-A drum machine for the **Akai MPD218** on Linux. It's built with Qt for
-Fedora with KDE Plasma and works on any Linux desktop.
+A drum machine for MIDI pads such as the **Akai MPD218**, for Linux, macOS and
+Windows. It's built with Qt.
 
 ![BeatPad](docs/screenshot.png)
 
@@ -170,6 +170,31 @@ and CCs in **Settings → MPD218 & MIDI**.
 - The **Pattern** menu has the pattern tools with shortcuts: Ctrl+Shift+C /
   Ctrl+Shift+V copy and paste, Ctrl+D doubles, Ctrl+← / Ctrl+→ move the steps.
 
+## Install on macOS or Windows
+
+Download it from the [latest release](https://github.com/anotherwildo/beatpad/releases)
+that has a Mac or Windows file:
+
+- **Mac:** `BeatPad-…-macOS-Apple-Silicon.dmg` (M1 or later) or
+  `BeatPad-…-macOS-Intel.dmg`. Open it and drag BeatPad to Applications. The
+  **Plugins** folder has the CLAP and VST3 plugins, and `Read me.txt` says where they go.
+- **Windows 10 or 11:** run `BeatPad-…-Windows-Setup.exe`. It installs the app and,
+  if you leave them ticked, the CLAP and VST3 plugins.
+
+Until the downloads are signed, your system warns you the first time:
+
+- **Mac:** open BeatPad once, then go to **System Settings > Privacy & Security** and
+  click **Open Anyway**.
+- **Windows:** click **More info**, then **Run anyway**.
+
+**MIDI clock on Windows:** Windows apps can't make their own MIDI ports. To sync BeatPad
+with other apps, make ports named `BeatPad clock in`, `BeatPad clock out` or
+`BeatPad drums out` in a virtual MIDI cable program such as loopMIDI, and BeatPad connects
+to them by itself. Pads and controllers need none of this.
+
+Your beats and kits are kept in `~/Library/Application Support/beatpad` on a Mac and
+`%APPDATA%\beatpad` on Windows.
+
 ## Install from the download (Fedora, Debian/Ubuntu or Arch)
 
 ```bash
@@ -248,6 +273,9 @@ doesn't shadow the packaged one.
 1. Bump `version` in `pyproject.toml` and add an entry to `%changelog` in
    `packaging/beatpad.spec`.
 2. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+
+3. Publish a release for the tag on GitHub. The **macOS and Windows** workflow builds the
+   Mac disk images and the Windows installer and attaches them.
 
 The **Copr release** workflow checks the tag matches `pyproject.toml` and starts a build in
 the `anotherwildo/apps` Copr project. The **RPM build** workflow test-builds and installs
