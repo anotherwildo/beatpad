@@ -46,7 +46,7 @@ def selftest() -> int:
     win.close()
     win._tutor.stop()
     bad = [k for k, ok in checks.items() if not ok]
-    text = f"BeatPad {__version__}: " + (f"FAILED: {', '.join(bad)}" if bad else "all good")
+    text = f"Ouroboros BeatPad {__version__}: " + (f"FAILED: {', '.join(bad)}" if bad else "all good")
     say(text)
     return 1 if bad else 0
 

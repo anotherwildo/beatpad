@@ -76,7 +76,7 @@ impl Default for BeatPad {
 }
 
 impl Plugin for BeatPad {
-    const NAME: &'static str = "BeatPad";
+    const NAME: &'static str = "Ouroboros BeatPad";
     const VENDOR: &'static str = "William Maitland";
     const URL: &'static str = "https://github.com/anotherwildo/beatpad";
     const EMAIL: &'static str = "";

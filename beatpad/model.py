@@ -11,7 +11,9 @@ import numpy as np
 from .paths import data_base
 from .sounds import BUILTIN
 
-APP_NAME = "BeatPad"
+APP_NAME = "Ouroboros BeatPad"
+# what other programs see as its MIDI name; saved connections depend on it
+MIDI_NAME = "BeatPad"
 APP_ID = "beatpad"
 N_INST = 16
 BANK_SIZE = 16
