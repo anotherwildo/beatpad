@@ -53,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, arch: Apple-Silicon }
+          - { runner: macos-latest, arch: Apple-Silicon }
           - { runner: macos-15-intel, arch: Intel }
     runs-on: ${{ matrix.runner }}
     steps:
@@ -220,7 +220,9 @@ jobs:
 
   release:
     needs: [mac, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # attach what was built, even if GitHub had no Mac free for one of them
+    # (Re-run failed jobs adds the missing one later)
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
