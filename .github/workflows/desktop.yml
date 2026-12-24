@@ -23,7 +23,7 @@ jobs:
   mac-plugins:
     # the plugins are released on their own tags (plugin-v*), which don't need this
     if: ${{ !startsWith(github.ref, 'refs/tags/plugin-') }}
-    runs-on: macos-15
+    runs-on: macos-15-intel   # easier to get than Apple Silicon ones; it builds for both
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     defaults:
