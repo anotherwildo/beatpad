@@ -304,7 +304,7 @@ def ui_map(window, budget: int = MAP_BUDGET) -> str:
     return out if len(out) <= budget else out[:budget].rsplit("\n", 1)[0] + "\n- …"
 
 
-SYSTEM = """You are the built-in tutor for {app}, a Linux app. You teach the user how to \
+SYSTEM = """You are the built-in tutor for {app}. You teach the user how to \
 use {app}: what its parts do and how to get things done, step by step.
 
 Rules:

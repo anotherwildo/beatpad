@@ -1,0 +1,242 @@
+# BeatPad for macOS and Windows: a disk image for Apple Silicon Macs, one for
+# Intel Macs, and a Windows installer. Each has the app and the CLAP and VST3 plugins.
+#
+# Runs by hand (Actions tab, Run workflow), and for the app's v* releases, which get
+# the downloads attached. The Mac ones are signed and notarized once these secrets
+# exist (see packaging/macos/sign.sh): APPLE_CERT_P12, APPLE_CERT_PASSWORD,
+# APPLE_SIGN_IDENTITY, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD.
+name: macOS and Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  # a release published after its tag was pushed still gets its downloads
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  mac-plugins:
+    # the plugins are released on their own tags (plugin-v*), which don't need this
+    if: ${{ !startsWith(github.ref, 'refs/tags/plugin-') }}
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust for both Mac processors
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test --release -p beatpad-core
+      - name: Build (universal)
+        run: |
+          cargo xtask bundle-universal beatpad_plugin --release
+          lipo -info target/bundled/BeatPad.clap/Contents/MacOS/BeatPad
+          # a tar keeps the bundles' permissions
+          tar -cf plugins.tar -C target/bundled BeatPad.clap BeatPad.vst3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-plugins
+          path: plugin/plugins.tar
+          retention-days: 1
+
+  mac:
+    needs: mac-plugins
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: Apple-Silicon }
+          - { runner: macos-15-intel, arch: Intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages
+        run: python -m pip install . pyinstaller pytest
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests
+      - name: MIDI ports
+        run: |
+          python - <<'PY'
+          import time
+          import rtmidi
+          from beatpad.midi_portable import Midi
+          got = []
+          m = Midi(lambda *a: None, lambda *a: None, on_clock=lambda k, v, t: got.append(k))
+          m.scan()
+          i, o = rtmidi.MidiIn(name="Test"), rtmidi.MidiOut(name="Test")
+          print("ports:", i.get_ports(), o.get_ports())
+          port = next(n for n, name in enumerate(o.get_ports()) if "BeatPad: clock in" in name)
+          assert any("BeatPad: clock out" in n for n in i.get_ports())
+          o.open_port(port)
+          for b in (0xFA, 0xF8, 0xFC):
+              o.send_message([b])
+          time.sleep(0.5)
+          assert got == ["start", "tick", "stop"], got
+          m.close()
+          print("clock in works")
+          PY
+      - name: Build BeatPad.app
+        run: |
+          python packaging/desktop/make-icon.py build/BeatPad.iconset
+          iconutil -c icns build/BeatPad.iconset -o build/BeatPad.icns
+          python -m PyInstaller --noconfirm --clean --workpath build/pyinstaller packaging/desktop/BeatPad.spec
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-plugins
+          path: dist/tar
+      - name: Sign and make the disk image
+        env:
+          ARCH: ${{ matrix.arch }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -e
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          mkdir -p dist/image/Plugins
+          tar -xf dist/tar/plugins.tar -C dist/image/Plugins
+          ditto dist/BeatPad.app dist/image/BeatPad.app
+          packaging/macos/sign.sh dist/image/BeatPad.app dist/image/Plugins/BeatPad.clap dist/image/Plugins/BeatPad.vst3
+          codesign --verify --deep --strict dist/image/BeatPad.app
+          ln -s /Applications dist/image/Applications
+          cp LICENSE dist/image/LICENSE.txt
+          cp plugin/LICENSE dist/image/Plugins/LICENSE.txt
+          if [ -n "$APPLE_CERT_P12" ]; then first="Open the app. It's signed and notarized, so macOS only asks you to confirm."
+          else first="Open the app once, then go to System Settings > Privacy \\& Security and click Open Anyway (it isn't notarized yet)."; fi
+          sed "s/@FIRST_OPEN@/$first/" packaging/macos/README-macOS.txt > "dist/image/Read me.txt"
+          dmg="dist/BeatPad-$ver-macOS-$ARCH.dmg"
+          hdiutil create -volname "BeatPad $ver" -srcfolder dist/image -ov -format UDZO "$dmg"
+          if [ -n "$APPLE_CERT_P12" ]; then packaging/macos/sign.sh "$dmg"; fi
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+      - name: The app in the disk image works
+        run: |
+          hdiutil attach "$DMG" -mountpoint "$RUNNER_TEMP/image" -nobrowse
+          ls -la "$RUNNER_TEMP/image" "$RUNNER_TEMP/image/Plugins"
+          "$RUNNER_TEMP/image/BeatPad.app/Contents/MacOS/BeatPad" --selftest
+          hdiutil detach "$RUNNER_TEMP/image" -force
+          # the window opens and stays open
+          dist/image/BeatPad.app/Contents/MacOS/BeatPad --demo > gui.log 2>&1 &
+          sleep 10
+          if kill -0 $! 2>/dev/null; then kill $!; echo "window open"; else cat gui.log; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeatPad-macOS-${{ matrix.arch }}
+          path: ${{ env.DMG }}
+
+  windows:
+    if: ${{ !startsWith(github.ref, 'refs/tags/plugin-') }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages
+        run: python -m pip install . pyinstaller pytest pillow
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests
+      - name: Build BeatPad.exe
+        run: |
+          mkdir -p build
+          python packaging/desktop/make-icon.py build/BeatPad.ico
+          python -m PyInstaller --noconfirm --clean --workpath build/pyinstaller packaging/desktop/BeatPad.spec
+      - name: Build the plugins
+        working-directory: plugin
+        env:
+          # so they don't need Microsoft's C++ runtime installed
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          rustup update stable
+          cargo test --release -p beatpad-core
+          cargo xtask bundle beatpad_plugin --release
+          mkdir -p ../dist/plugins
+          cp -r target/bundled/BeatPad.clap target/bundled/BeatPad.vst3 ../dist/plugins/
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pyproject.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=$ver" packaging\desktop\BeatPad.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SETUP=dist/BeatPad-$ver-Windows-Setup.exe" >> $env:GITHUB_ENV
+      - name: Install it, check it, uninstall it
+        shell: pwsh
+        run: |
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$file $arguments hung" }
+            if ($p.ExitCode) { throw "$file $arguments failed: $($p.ExitCode)" }
+          }
+          Run $env:SETUP "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          $app = "$env:ProgramFiles\BeatPad\BeatPad.exe"
+          $clap = "$env:CommonProgramFiles\CLAP\BeatPad.clap"
+          $vst3 = "$env:CommonProgramFiles\VST3\BeatPad.vst3\Contents\x86_64-win\BeatPad.vst3"
+          foreach ($f in $app, $clap, $vst3) { if (-not (Test-Path $f)) { throw "missing $f" } }
+          # the plugins load
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string f); [DllImport("kernel32", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr m, string n);'
+          foreach ($x in @(@($clap, "clap_entry"), @($vst3, "GetPluginFactory"))) {
+            $m = [W.K]::LoadLibrary($x[0]); if ($m -eq 0) { throw "can't load $($x[0])" }
+            if ([W.K]::GetProcAddress($m, $x[1]) -eq 0) { throw "$($x[1]) missing" }
+          }
+          Run $app "--selftest"
+          # the window opens and stays open
+          $p = Start-Process $app -ArgumentList "--demo" -PassThru
+          Start-Sleep 10
+          if ($p.HasExited) { throw "BeatPad closed by itself" }
+          $p.Kill(); $p.WaitForExit()
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          Start-Process "$env:ProgramFiles\BeatPad\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          if (Test-Path "$env:ProgramFiles\BeatPad\BeatPad.exe") { throw "the app is still there" }
+          if (Test-Path "$env:CommonProgramFiles\CLAP\BeatPad.clap") { throw "the plugin is still there" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeatPad-Windows
+          path: ${{ env.SETUP }}
+
+  release:
+    needs: [mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: BeatPad-*
+          merge-multiple: true
+          path: out
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the tag can be pushed before its release is published; then the
+          # release's own "published" run attaches the downloads
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::notice::No published release for $GITHUB_REF_NAME yet. The downloads will be attached when it's published."
+            exit 0
+          fi
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber

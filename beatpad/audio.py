@@ -1,5 +1,8 @@
-"""Audio output through PortAudio (PipeWire/PulseAudio/JACK on Fedora)."""
+"""Audio output through PortAudio (PipeWire, PulseAudio or JACK on Linux,
+CoreAudio on macOS, WASAPI on Windows)."""
 from __future__ import annotations
+
+import sys
 
 from .sounds import SR
 
@@ -11,12 +14,27 @@ class Audio:
         self.error = ""
         try:
             import sounddevice as sd
-            self.stream = sd.OutputStream(samplerate=SR, channels=2, dtype="float32",
-                                          blocksize=blocksize, latency="low",
-                                          callback=self._cb)
+            args = dict(samplerate=SR, channels=2, dtype="float32", latency="low",
+                        callback=self._cb)
+            if sys.platform == "win32":
+                self.stream = self._open_wasapi(sd, args)
+            if not self.stream:
+                self.stream = sd.OutputStream(blocksize=blocksize, **args)
             self.stream.start()
         except Exception as e:  # noqa: BLE001
+            self.stream = None
             self.error = str(e)
+
+    @staticmethod
+    def _open_wasapi(sd, args):
+        """Windows' low-latency output; PortAudio's default there is about 0.1 s late.
+        None if there isn't one that works, so the default is used instead."""
+        try:
+            api = next(a for a in sd.query_hostapis() if "WASAPI" in a["name"])
+            return sd.OutputStream(device=api["default_output_device"], blocksize=0,
+                                   extra_settings=sd.WasapiSettings(auto_convert=True), **args)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _cb(self, outdata, frames, _time, _status):
         try:

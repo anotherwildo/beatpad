@@ -103,7 +103,7 @@ def saved_kits() -> list[str]:
     out = []
     for f in sorted(kits_dir().glob("*.json")):
         try:
-            out.append(json.loads(f.read_text()).get("name") or f.stem)
+            out.append(json.loads(f.read_text(encoding="utf-8")).get("name") or f.stem)
         except (OSError, ValueError):
             continue
     return out
@@ -113,12 +113,12 @@ def save_kit(name: str, kit: list[Instrument]) -> Path:
     path = _file_for(name)
     d = {"format": "beatpad-kit-1", "name": name,
          "sounds": [{k: v for k, v in asdict(i).items() if k in _KIT_FIELDS} for i in kit]}
-    path.write_text(json.dumps(d, indent=1))
+    path.write_text(json.dumps(d, indent=1), encoding="utf-8")
     return path
 
 
 def load_kit_file(path: str | Path) -> tuple[str, list[Instrument]]:
-    d = json.loads(Path(path).read_text())
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
     kit = default_kit()
     for i, s in enumerate(d.get("sounds", [])[:N_INST]):
         kit[i] = Instrument(**{**asdict(kit[i]), **{k: v for k, v in s.items() if k in _KIT_FIELDS}})
@@ -142,7 +142,7 @@ def load_kit(name: str) -> list[Instrument]:
 def delete_kit(name: str) -> bool:
     for f in kits_dir().glob("*.json"):
         try:
-            if (json.loads(f.read_text()).get("name") or f.stem) == name:
+            if (json.loads(f.read_text(encoding="utf-8")).get("name") or f.stem) == name:
                 f.unlink()
                 return True
         except (OSError, ValueError):

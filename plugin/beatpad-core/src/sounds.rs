@@ -218,10 +218,14 @@ pub fn kits_dir() -> PathBuf {
 }
 
 /// Where per-user app data lives: `$XDG_DATA_HOME` or `~/.local/share` on Linux,
-/// `~/Library/Application Support` on macOS and iOS (inside the app's container there).
+/// `~/Library/Application Support` on macOS and iOS (inside the app's container there),
+/// `%APPDATA%` on Windows.
 fn data_base() -> PathBuf {
     if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
         return PathBuf::from(x);
+    }
+    if cfg!(windows) {
+        return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
     }
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     if cfg!(any(target_os = "macos", target_os = "ios")) {

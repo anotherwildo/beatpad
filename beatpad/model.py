@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from .paths import data_base
 from .sounds import BUILTIN
 
 APP_NAME = "BeatPad"
@@ -34,8 +34,7 @@ LOCK_DEFAULTS = {"prob": 100, "ratchet": 1, "flam": False, "tune": 0.0, "decay":
 
 
 def data_dir() -> Path:
-    base = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"))
-    p = base / APP_ID
+    p = data_base() / APP_ID
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -319,12 +318,12 @@ class Project:
 
     def save(self, path: str | Path) -> None:
         tmp = Path(str(path) + ".tmp")
-        tmp.write_text(self.to_json())
+        tmp.write_text(self.to_json(), encoding="utf-8")
         tmp.replace(path)
 
     @classmethod
     def load(cls, path: str | Path) -> "Project":
-        return cls.from_json(Path(path).read_text())
+        return cls.from_json(Path(path).read_text(encoding="utf-8"))
 
 
 def starter_project() -> Project:

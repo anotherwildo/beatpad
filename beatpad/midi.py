@@ -9,9 +9,9 @@ import time
 from alsa_midi import (ALSAError, ClockEvent, NoteOffEvent, NoteOnEvent, PortCaps,
                        PortType, SequencerClient, StartEvent, StopEvent)
 
+from .midi_portable import HINTS
 from .model import APP_NAME
 
-HINTS = ("mpd218", "mpd 218", "mpd2")
 CLOCK_EVENTS = {"ClockEvent": "tick", "StartEvent": "start", "StopEvent": "stop",
                 "ContinueEvent": "continue", "SongPositionPointerEvent": "spp"}
 
