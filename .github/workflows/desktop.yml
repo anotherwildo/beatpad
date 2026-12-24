@@ -201,7 +201,7 @@ jobs:
             $m = [W.K]::LoadLibrary($x[0]); if ($m -eq 0) { throw "can't load $($x[0])" }
             if ([W.K]::GetProcAddress($m, $x[1]) -eq 0) { throw "$($x[1]) missing" }
           }
-          Run $app "--selftest"
+          try { Run $app "--selftest selftest.txt" } finally { Get-Content selftest.txt }
           # the window opens and stays open
           $p = Start-Process $app -ArgumentList "--demo" -PassThru
           Start-Sleep 10
