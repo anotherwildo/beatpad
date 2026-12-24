@@ -130,7 +130,7 @@ jobs:
           hdiutil attach "$DMG" -mountpoint "$RUNNER_TEMP/image" -nobrowse
           ls -la "$RUNNER_TEMP/image" "$RUNNER_TEMP/image/Plugins"
           "$RUNNER_TEMP/image/BeatPad.app/Contents/MacOS/BeatPad" --selftest
-          hdiutil detach "$RUNNER_TEMP/image" -force
+          hdiutil detach "$RUNNER_TEMP/image" -force || true    # it can still be busy; that is fine
           # the window opens and stays open
           dist/image/BeatPad.app/Contents/MacOS/BeatPad --demo > gui.log 2>&1 &
           sleep 10
