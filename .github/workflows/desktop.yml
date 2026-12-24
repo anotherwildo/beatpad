@@ -88,7 +88,7 @@ jobs:
           m.close()
           print("clock in works")
           PY
-      - name: Build BeatPad.app
+      - name: Build Ouroboros BeatPad.app
         run: |
           python packaging/desktop/make-icon.py build/BeatPad.iconset
           iconutil -c icns build/BeatPad.iconset -o build/BeatPad.icns
@@ -111,32 +111,32 @@ jobs:
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
           mkdir -p dist/image/Plugins
           tar -xf dist/tar/plugins.tar -C dist/image/Plugins
-          ditto dist/BeatPad.app dist/image/BeatPad.app
-          packaging/macos/sign.sh dist/image/BeatPad.app dist/image/Plugins/BeatPad.clap dist/image/Plugins/BeatPad.vst3
-          codesign --verify --deep --strict dist/image/BeatPad.app
+          ditto "dist/Ouroboros BeatPad.app" "dist/image/Ouroboros BeatPad.app"
+          packaging/macos/sign.sh "dist/image/Ouroboros BeatPad.app" dist/image/Plugins/BeatPad.clap dist/image/Plugins/BeatPad.vst3
+          codesign --verify --deep --strict "dist/image/Ouroboros BeatPad.app"
           ln -s /Applications dist/image/Applications
           cp LICENSE dist/image/LICENSE.txt
           cp plugin/LICENSE dist/image/Plugins/LICENSE.txt
           if [ -n "$APPLE_CERT_P12" ]; then first="Open the app. It's signed and notarized, so macOS only asks you to confirm."
           else first="Open the app once, then go to System Settings > Privacy \\& Security and click Open Anyway (it isn't notarized yet)."; fi
           sed "s/@FIRST_OPEN@/$first/" packaging/macos/README-macOS.txt > "dist/image/Read me.txt"
-          dmg="dist/BeatPad-$ver-macOS-$ARCH.dmg"
-          hdiutil create -volname "BeatPad $ver" -srcfolder dist/image -ov -format UDZO "$dmg"
+          dmg="dist/Ouroboros-BeatPad-$ver-macOS-$ARCH.dmg"
+          hdiutil create -volname "Ouroboros BeatPad $ver" -srcfolder dist/image -ov -format UDZO "$dmg"
           if [ -n "$APPLE_CERT_P12" ]; then packaging/macos/sign.sh "$dmg"; fi
           echo "DMG=$dmg" >> "$GITHUB_ENV"
       - name: The app in the disk image works
         run: |
           hdiutil attach "$DMG" -mountpoint "$RUNNER_TEMP/image" -nobrowse
           ls -la "$RUNNER_TEMP/image" "$RUNNER_TEMP/image/Plugins"
-          "$RUNNER_TEMP/image/BeatPad.app/Contents/MacOS/BeatPad" --selftest
+          "$RUNNER_TEMP/image/Ouroboros BeatPad.app/Contents/MacOS/Ouroboros BeatPad" --selftest
           hdiutil detach "$RUNNER_TEMP/image" -force || true    # it can still be busy; that is fine
           # the window opens and stays open
-          dist/image/BeatPad.app/Contents/MacOS/BeatPad --demo > gui.log 2>&1 &
+          "dist/image/Ouroboros BeatPad.app/Contents/MacOS/Ouroboros BeatPad" --demo > gui.log 2>&1 &
           sleep 10
           if kill -0 $! 2>/dev/null; then kill $!; echo "window open"; else cat gui.log; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: BeatPad-macOS-${{ matrix.arch }}
+          name: Ouroboros-BeatPad-macOS-${{ matrix.arch }}
           path: ${{ env.DMG }}
 
   windows:
@@ -180,7 +180,7 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "/DVersion=$ver" packaging\desktop\BeatPad.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "SETUP=dist/BeatPad-$ver-Windows-Setup.exe" >> $env:GITHUB_ENV
+          "SETUP=dist/Ouroboros-BeatPad-$ver-Windows-Setup.exe" >> $env:GITHUB_ENV
       - name: Install it, check it, uninstall it
         shell: pwsh
         run: |
@@ -190,7 +190,7 @@ jobs:
             if ($p.ExitCode) { throw "$file $arguments failed: $($p.ExitCode)" }
           }
           Run $env:SETUP "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-          $app = "$env:ProgramFiles\BeatPad\BeatPad.exe"
+          $app = "$env:ProgramFiles\Ouroboros BeatPad\Ouroboros BeatPad.exe"
           $clap = "$env:CommonProgramFiles\CLAP\BeatPad.clap"
           $vst3 = "$env:CommonProgramFiles\VST3\BeatPad.vst3\Contents\x86_64-win\BeatPad.vst3"
           foreach ($f in $app, $clap, $vst3) { if (-not (Test-Path $f)) { throw "missing $f" } }
@@ -209,13 +209,13 @@ jobs:
       - name: Uninstall
         shell: pwsh
         run: |
-          Start-Process "$env:ProgramFiles\BeatPad\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Process "$env:ProgramFiles\Ouroboros BeatPad\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           Start-Sleep 5
-          if (Test-Path "$env:ProgramFiles\BeatPad\BeatPad.exe") { throw "the app is still there" }
+          if (Test-Path "$env:ProgramFiles\Ouroboros BeatPad\Ouroboros BeatPad.exe") { throw "the app is still there" }
           if (Test-Path "$env:CommonProgramFiles\CLAP\BeatPad.clap") { throw "the plugin is still there" }
       - uses: actions/upload-artifact@v4
         with:
-          name: BeatPad-Windows
+          name: Ouroboros-BeatPad-Windows
           path: ${{ env.SETUP }}
 
   release:
@@ -227,7 +227,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: BeatPad-*
+          pattern: Ouroboros-BeatPad-*
           merge-multiple: true
           path: out
       - name: Attach to the release

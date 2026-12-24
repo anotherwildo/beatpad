@@ -10,7 +10,7 @@ from alsa_midi import (ALSAError, ClockEvent, NoteOffEvent, NoteOnEvent, PortCap
                        PortType, SequencerClient, StartEvent, StopEvent)
 
 from .midi_portable import HINTS
-from .model import APP_NAME
+from .model import MIDI_NAME
 
 CLOCK_EVENTS = {"ClockEvent": "tick", "StartEvent": "start", "StopEvent": "stop",
                 "ContinueEvent": "continue", "SongPositionPointerEvent": "spp"}
@@ -20,7 +20,7 @@ class Midi:
     def __init__(self, on_note, on_cc, on_note_off=None, on_clock=None):
         self.on_note, self.on_cc, self.on_note_off = on_note, on_cc, on_note_off
         self.on_clock = on_clock
-        self.client = SequencerClient(APP_NAME)
+        self.client = SequencerClient(MIDI_NAME)
         t = PortType.MIDI_GENERIC | PortType.APPLICATION
         self.inp = self.client.create_port("pads in", PortCaps.WRITE | PortCaps.SUBS_WRITE, t)
         self.out = self.client.create_port("drums out", PortCaps.READ | PortCaps.SUBS_READ, t)

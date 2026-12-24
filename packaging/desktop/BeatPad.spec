@@ -21,19 +21,19 @@ a = Analysis(
     excludes=["tkinter", "alsa_midi", "PIL", "pytest"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="BeatPad", console=False,
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Ouroboros BeatPad", console=False,
           icon=icon if os.path.exists(icon) else None)
-coll = COLLECT(exe, a.binaries, a.datas, name="BeatPad")
+coll = COLLECT(exe, a.binaries, a.datas, name="Ouroboros BeatPad")
 if mac:
     app = BUNDLE(
         coll,
-        name="BeatPad.app",
+        name="Ouroboros BeatPad.app",
         icon=icon if os.path.exists(icon) else None,
         bundle_identifier="net.williammaitland.beatpad",
         version=version,
         info_plist={
-            "CFBundleName": "BeatPad",
-            "CFBundleDisplayName": "BeatPad",
+            "CFBundleName": "Ouroboros BeatPad",
+            "CFBundleDisplayName": "Ouroboros BeatPad",
             "CFBundleShortVersionString": version,
             "CFBundleVersion": version,
             "NSHighResolutionCapable": True,

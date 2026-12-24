@@ -1,4 +1,4 @@
-# BeatPad
+# Ouroboros BeatPad
 
 A drum machine for MIDI pads such as the **Akai MPD218**, for Linux, macOS and
 Windows. It's built with Qt.
@@ -175,10 +175,10 @@ and CCs in **Settings → MPD218 & MIDI**.
 Download it from the [latest release](https://github.com/anotherwildo/beatpad/releases)
 that has a Mac or Windows file:
 
-- **Mac:** `BeatPad-…-macOS-Apple-Silicon.dmg` (M1 or later) or
-  `BeatPad-…-macOS-Intel.dmg`. Open it and drag BeatPad to Applications. The
+- **Mac:** `Ouroboros-BeatPad-…-macOS-Apple-Silicon.dmg` (M1 or later) or
+  `Ouroboros-BeatPad-…-macOS-Intel.dmg`. Open it and drag Ouroboros BeatPad to Applications. The
   **Plugins** folder has the CLAP and VST3 plugins, and `Read me.txt` says where they go.
-- **Windows 10 or 11:** run `BeatPad-…-Windows-Setup.exe`. It installs the app and,
+- **Windows 10 or 11:** run `Ouroboros-BeatPad-…-Windows-Setup.exe`. It installs the app and,
   if you leave them ticked, the CLAP and VST3 plugins.
 
 Until the downloads are signed, your system warns you the first time:

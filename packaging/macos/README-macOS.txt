@@ -1,8 +1,8 @@
-BeatPad for macOS
-=================
+Ouroboros BeatPad for macOS
+===========================
 
 Install
-  1. Drag BeatPad.app into Applications.
+  1. Drag Ouroboros BeatPad.app into Applications.
   2. To use BeatPad in a DAW, copy the plugins from the Plugins folder:
        BeatPad.clap  ->  ~/Library/Audio/Plug-Ins/CLAP/
        BeatPad.vst3  ->  ~/Library/Audio/Plug-Ins/VST3/
