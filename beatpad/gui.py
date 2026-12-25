@@ -7,8 +7,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QColor, QFont, QIcon, QKeySequence,
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence,
                            QPainter, QPalette, QPen)
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox,
@@ -18,9 +18,10 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
                                QMessageBox, QPushButton, QSizePolicy, QSlider,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from . import analog, chop, kits, sounds
+from . import analog, chop, kits, padmap, sounds
 from .controller import KNOBS, Controller
 from .engine import Engine
+from .audio import BLOCKS, asio_drivers
 from .paths import config_base
 from .support import add_support_actions
 from .tutor import add_tutor_action
@@ -568,8 +569,24 @@ class ChopDialog(QDialog):
 class SettingsDialog(QDialog):
     def __init__(self, p: Project, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("MPD218 & MIDI settings")
+        self.setWindowTitle("Controllers & MIDI")
         f = QFormLayout(self)
+        # any controller works, not just the MPD218
+        self.controllers = []
+        midi = getattr(parent, "midi", None)
+        if midi:
+            box = QVBoxLayout()
+            wanted = set(midi.wanted)
+            names = midi.available()
+            for name in names + sorted(wanted - set(names)):
+                c = QCheckBox(name if name in names else f"{name} (not connected)")
+                c.setChecked(name in wanted)
+                self.controllers.append((name, c))
+                box.addWidget(c)
+            if not self.controllers:
+                box.addWidget(QLabel("Plug a controller in, then open this window again."))
+            f.addRow("Play from:", box)
+            f.addRow("", QLabel("An MPD218 is always used. Tick any other controller you play from."))
         f.addRow(QLabel("Notes the pads send on each bank. MPD218 factory preset 1 uses "
                         "36, 52 and 68. Hit a pad and watch the status bar to check."))
         self.a, self.b, self.c = (self._spin(v) for v in (p.bank_a, p.bank_b, p.bank_c))
@@ -584,6 +601,21 @@ class SettingsDialog(QDialog):
             grid.addWidget(QLabel(f"K{k + 1} {name}"), k // 3, (k % 3) * 2)
             grid.addWidget(sp, k // 3, (k % 3) * 2 + 1)
         f.addRow("Knob CCs:", grid)
+        row = QHBoxLayout()
+        for text, tip, fn in (
+                ("Import a map…", "Load another controller's notes and CCs from a file", self.import_map),
+                ("Export this map…", "Save these notes and CCs as a file", self.export_map),
+                ("Find a map…", "Opens the controller map library on williammaitland.net. "
+                                "Download a map there, then import it.",
+                 lambda: QDesktopServices.openUrl(QUrl(f"{padmap.LIBRARY}?app=beatpad"))),
+                ("Share your map…", "Export your map first, then upload it on the page this opens",
+                 lambda: QDesktopServices.openUrl(QUrl(f"{padmap.LIBRARY}#share")))):
+            b = QPushButton(text)
+            b.setAutoDefault(False)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            row.addWidget(b)
+        f.addRow("Other controllers:", row)
         self.ch = QSpinBox()
         self.ch.setRange(1, 16)
         self.ch.setValue(p.midi_channel)
@@ -597,6 +629,38 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         f.addRow(bb)
+
+    def import_map(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Import a map", str(Path.home()), "Controller maps (*.json)")
+        if not path:
+            return
+        try:
+            found = padmap.load(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't import that map: {e}.")
+            return
+        # tick the controllers it's for
+        for hint in found.get("controllers", []):
+            for name, box in self.controllers:
+                if hint.lower().replace(" ", "") in name.lower().replace(" ", ""):
+                    box.setChecked(True)
+        for name, spin in [*zip(padmap.BANKS, (self.a, self.b, self.c)), *zip(KNOBS, self.knobs)]:
+            if name in found:
+                spin.setValue(found[name])
+
+    def export_map(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export this map", str(Path.home() / "beatpad-pad-map.json"),
+                                                  "Controller maps (*.json)")
+        if not path:
+            return
+        names = [n.split(":")[0].strip() for n, box in self.controllers if box.isChecked()]
+        try:
+            padmap.save(path, padmap.make([x.value() for x in (self.a, self.b, self.c)],
+                                          [x.value() for x in self.knobs], names))
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"Couldn't save the map: {e}")
 
     @staticmethod
     def _spin(v):
@@ -612,7 +676,27 @@ class SettingsDialog(QDialog):
         p.theme = self.theme.currentData()
 
 
-# ----------------------------------------------------------- MIDI clock prefs
+# ----------------------------------------------------- controllers and clock prefs
+def _controllers_path() -> Path:
+    return config_base() / "beatpad" / "controllers.json"
+
+
+def load_controllers() -> set[str]:
+    try:
+        return {n for n in json.loads(_controllers_path().read_text(encoding="utf-8")) if isinstance(n, str)}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def save_controllers(names: set[str]) -> None:
+    try:
+        p = _controllers_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _clock_prefs_path() -> Path:
     return config_base() / "beatpad" / "clock.json"
 
@@ -659,6 +743,8 @@ class MainWindow(QMainWindow):
                     self.midi = midi_factory(self.ctl.note, self.ctl.cc, self.ctl.note_off)
             except Exception as e:  # noqa: BLE001
                 self.midi_error = str(e)
+        if self.midi:
+            self.midi.wanted = load_controllers()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
         self.resize(1280, 820)
@@ -1131,7 +1217,7 @@ class MainWindow(QMainWindow):
         self._fill_kit_menu()
 
         s = self.menuBar().addMenu("&Settings")
-        a = QAction("MPD218 && MIDI…", self)
+        a = QAction("Controllers && MIDI…", self)
         a.triggered.connect(self.settings)
         s.addAction(a)
         s.addSeparator()
@@ -1145,6 +1231,10 @@ class MainWindow(QMainWindow):
             a.toggled.connect(lambda on, k=key: self._toggle_clock(k, on))
             s.addAction(a)
         s.setToolTipsVisible(True)
+        if sys.platform == "win32" and self.audio:
+            self.audio_menu = s.addMenu("Audio output")
+            self.audio_menu.aboutToShow.connect(self._fill_audio_menu)
+            self._fill_audio_menu()
         h = self.menuBar().addMenu("&Help")
         a = QAction("MPD218 pad guide", self)
         a.setShortcut("F1")
@@ -1160,6 +1250,42 @@ class MainWindow(QMainWindow):
         h.addAction(a)
         add_tutor_action(h, self, APP_NAME, "beatpad", "beatpad")
         add_support_actions(h, self, APP_NAME)
+
+    def _fill_audio_menu(self):
+        """Windows: its own audio, or an interface's ASIO driver."""
+        m, a = self.audio_menu, self.audio
+        m.clear()
+        chosen = a.prefs["asio"]
+
+        def add(menu, text, on, **prefs):
+            act = menu.addAction(text.replace("&", "&&"))
+            act.setCheckable(True)
+            act.setChecked(on)
+            act.triggered.connect(lambda: self._choose_audio(**prefs))
+
+        add(m, "Windows audio", not chosen, asio="")
+        names = asio_drivers()
+        for name in names + ([chosen] if chosen and chosen not in names else []):
+            add(m, f"ASIO: {name}", chosen == name, asio=name)
+        if not names and not chosen:
+            m.addAction("No ASIO driver is installed").setEnabled(False)
+        if a.asio:
+            m.addSeparator()
+            b = m.addMenu("Block size")
+            for n in BLOCKS:
+                add(b, f"{n} samples ({n / sounds.SR * 1000:.1f} ms)" if n else "The driver's own setting",
+                    a.prefs["block"] == n, block=n)
+            if a.outputs > 3:
+                o = m.addMenu("Outputs")
+                for n in range(0, a.outputs - 1, 2):
+                    add(o, f"{n + 1} and {n + 2}", a.prefs["output"] == n, output=n)
+
+    def _choose_audio(self, **prefs):
+        self.audio.choose(**prefs)
+        self._scan()
+        if self.audio.problem:
+            QMessageBox.warning(self, APP_NAME, f"{self.audio.problem}.\n\nUsing Windows audio for now. Choose the "
+                                "driver again in Settings > Audio output once it's ready.")
 
     def _fill_kit_menu(self):
         m = self.kit_menu
@@ -1593,11 +1719,15 @@ class MainWindow(QMainWindow):
             err = getattr(self.audio, "error", "") if self.audio else "off"
             parts.append(f"<span style='color:{REC_RED}'>● No audio ({err[:60]})</span>")
         else:
-            parts.append(f"<span style='color:#27ae60'>● Audio {self.audio.latency_ms:.0f} ms</span>")
+            asio = getattr(self.audio, "asio", "")
+            parts.append(f"<span style='color:#27ae60'>● Audio {self.audio.latency_ms:.0f} ms"
+                         + (" (ASIO)" if asio else "") + "</span>")
+            if getattr(self.audio, "problem", ""):
+                parts.append("<span style='color:#f67400'>○ ASIO driver not available</span>")
         if self.midi:
             names = self.midi.scan()
             parts.append(f"<span style='color:#27ae60'>● {', '.join(names)}</span>" if names
-                         else "<span style='color:#f67400'>○ MPD218 not found</span>")
+                         else "<span style='color:#f67400'>○ No controller found (Settings &gt; Controllers)</span>")
         self.ctrl_lbl.setText("  ".join(parts))
 
     def _clock_out_loop(self):
@@ -1722,6 +1852,10 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.p, self)
         if dlg.exec() == QDialog.Accepted:
             dlg.apply(self.p)
+            if self.midi:
+                self.midi.wanted = {name for name, box in dlg.controllers if box.isChecked()}
+                save_controllers(self.midi.wanted)
+                self._scan()
             apply_theme(QApplication.instance(), self.p.theme)
 
     def closeEvent(self, e):

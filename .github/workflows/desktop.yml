@@ -206,6 +206,22 @@ jobs:
           Start-Sleep 10
           if ($p.HasExited) { throw "BeatPad closed by itself" }
           $p.Kill(); $p.WaitForExit()
+      - uses: actions/checkout@v4
+        with:
+          # Steinberg's SDK, only for its sample driver to test with
+          repository: audiosdk/asio
+          ref: 496a0765b8bb9c26f764f22f9a9712a937177db2
+          path: sdk
+      - name: Build and register Steinberg's sample driver
+        shell: cmd
+        run: packaging\desktop\asio-sample.cmd
+      - name: Play through ASIO
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:ProgramFiles\Ouroboros BeatPad\Ouroboros BeatPad.exe" -ArgumentList '--selftest asio.txt --asio "ASIO Sample"' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Get-Content asio.txt; throw "it hung" }
+          Get-Content asio.txt
+          if ($p.ExitCode) { throw "ASIO doesn't work: $($p.ExitCode)" }
       - name: Uninstall
         shell: pwsh
         run: |

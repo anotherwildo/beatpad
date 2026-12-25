@@ -116,3 +116,21 @@ def test_files_go_where_each_system_keeps_them(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
     assert paths.data_base() == tmp_path / ".local" / "share"
     assert paths.config_base() == tmp_path / ".config"
+
+
+def test_any_controller_you_choose(rt, monkeypatch):
+    m, got = make(rt, virtual=False)
+    rt.ins = ["LPD8 0", "MPD218 1", "BeatPad clock in 2"]
+    assert m.scan() == ["MPD218 1"]
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert m.available() == ["LPD8"]
+    m.wanted = {"LPD8"}
+    assert m.scan() == ["LPD8 0", "MPD218 1"]
+    rt.at("LPD8 0").cb([0x99, 40, 90])
+    assert got == [("on", 40, 90)]
+    # Windows renumbers the ports when something else is plugged in
+    rt.ins = ["Other 0", "LPD8 1", "MPD218 2"]
+    assert m.scan() == ["LPD8 1", "MPD218 2"]
+    m.wanted = set()
+    assert m.scan() == ["MPD218 2"]
+    m.close()
