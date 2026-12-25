@@ -152,8 +152,15 @@ The knobs control the selected sound and the overall settings:
 - K5 decay of the selected sound
 - K6 master volume
 
-If you've changed the MPD218's presets with Akai Configurator, set the notes
-and CCs in **Settings → MPD218 & MIDI**.
+If you've changed the MPD218's presets with Ouroboros Controllers, set the notes
+and CCs in **Settings → Controllers & MIDI**.
+
+### Any other controller
+
+In **Settings → Controllers & MIDI**, tick the controller you play from, then set the notes its
+pads send and its knobs' CCs, or use a map: **Find a map…** opens the
+[controller map library](https://williammaitland.net/controller-maps), and **Import a map…**
+loads one. **Export this map…** saves yours, to share there.
 
 ## On screen
 
@@ -186,6 +193,10 @@ Until the downloads are signed, your system warns you the first time:
 - **Mac:** open BeatPad once, then go to **System Settings > Privacy & Security** and
   click **Open Anyway**.
 - **Windows:** click **More info**, then **Run anyway**.
+
+**The least delay on Windows:** use your audio interface's own ASIO driver. Pick it in
+**Settings → Audio output**, then the smallest block size that doesn't crackle. BeatPad runs at
+48 kHz, so the interface changes to that. Other programs may not be able to use it meanwhile.
 
 **MIDI clock on Windows:** Windows apps can't make their own MIDI ports. To sync BeatPad
 with other apps, make ports named `BeatPad clock in`, `BeatPad clock out` or

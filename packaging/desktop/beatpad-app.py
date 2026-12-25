@@ -43,6 +43,38 @@ def selftest() -> int:
               "sound": loud > 0.01,
               "PortAudio": bool(sounddevice.get_portaudio_version()[1]),
               "RtMidi": bool(rtmidi.get_compiled_api()) and bool(midi_portable.Midi)}
+    if sys.platform == "win32":
+        from beatpad import audio
+        checks["PortAudio with ASIO"] = any(a["name"] == "ASIO" for a in audio._sounddevice(asio=True).query_hostapis())
+        if "--asio" in sys.argv:        # play through this driver, then Windows audio, then it again
+            name = sys.argv[sys.argv.index("--asio") + 1]
+            audio.save_prefs = lambda _prefs: None
+            out = audio.Audio(win.engine, prefs={"asio": "", "block": 0, "output": 0})
+            import time
+
+            def plays(what):
+                n = [0]
+                real = win.engine.render
+                win.engine.render = lambda frames: (n.__setitem__(0, n[0] + 1), real(frames))[1]
+                time.sleep(1.0)
+                win.engine.render = real
+                say(f"{what}: {n[0]} blocks in a second, {out.latency_ms:.1f} ms, asio {out.asio!r}, "
+                    f"{out.outputs} outputs, problem {out.problem!r}, error {out.error!r}")
+                return n[0] > 20
+            say(f"drivers: {audio.asio_drivers()}")
+            win.engine.play()
+            out.choose(asio=name)
+            checks["plays through ASIO"] = plays("ASIO") and out.asio == name
+            out.choose(output=2)
+            checks["other outputs"] = plays("outputs 3 and 4") and out.asio == name
+            out.choose(asio="Not A Driver")
+            checks["a missing driver"] = not out.asio and "Not A Driver" in out.problem
+            out.choose(asio="")
+            checks["leaves ASIO"] = not out.asio and not out.problem
+            out.choose(asio=name)
+            checks["and comes back"] = plays("again") and out.asio == name
+            out.close()
+            win.engine.stop()
     win.close()
     win._tutor.stop()
     bad = [k for k, ok in checks.items() if not ok]

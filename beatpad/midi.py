@@ -28,13 +28,16 @@ class Midi:
         self.clock_in = self.client.create_port("clock in", PortCaps.WRITE | PortCaps.SUBS_WRITE, t)
         self.clock_out = self.client.create_port("clock out", PortCaps.READ | PortCaps.SUBS_READ, t)
         self.connected: set = set()
+        self._chosen: set = set()         # the connected ones that are there because you chose them
         self.names: dict = {}
+        self.wanted: set[str] = set()     # other controllers to listen to, by name
         self._lock = threading.Lock()
         self._running = True
         threading.Thread(target=self._loop, daemon=True).start()
 
     def scan(self) -> list[str]:
-        """Connect to any MPD218 found; returns names of connected controllers."""
+        """Connect to any MPD218 found and the other controllers you chose; returns the
+        names of connected ones."""
         with self._lock:
             ports = self.client.list_ports(input=True)
         for p in ports:
@@ -42,19 +45,40 @@ class Midi:
                 continue
             text = f"{p.client_name} {p.name}".lower()
             addr = (p.client_id, p.port_id)
-            if any(h in text for h in HINTS) and addr not in self.connected:
+            if (any(h in text for h in HINTS) or p.client_name in self.wanted) and addr not in self.connected:
                 try:
                     with self._lock:
                         self.inp.connect_from(addr)
                     self.connected.add(addr)
                     self.names[addr] = p.client_name
+                    if not any(h in text for h in HINTS):
+                        self._chosen.add(addr)
                 except ALSAError:
                     pass
         live = {(p.client_id, p.port_id) for p in ports}
         for gone in self.connected - live:
             self.connected.discard(gone)
             self.names.pop(gone, None)
+            self._chosen.discard(gone)
+        for addr, name in list(self.names.items()):       # no longer chosen
+            if name not in self.wanted and addr in self._chosen:
+                try:
+                    with self._lock:
+                        self.inp.disconnect_from(addr)
+                except ALSAError:
+                    pass
+                self.connected.discard(addr)
+                self.names.pop(addr, None)
+                self._chosen.discard(addr)
         return sorted(set(self.names.values()))
+
+    def available(self) -> list[str]:
+        """The other controllers that could be chosen (an MPD218 is always used)."""
+        with self._lock:
+            ports = self.client.list_ports(input=True)
+        # client 0 is the system's timer, 14 "Midi Through"
+        return sorted({p.client_name for p in ports if p.client_id not in (0, 14, self.client.client_id)
+                       and not any(h in f"{p.client_name} {p.name}".lower() for h in HINTS)})
 
     def send_note(self, note: int, vel: int, channel: int) -> None:
         with self._lock:

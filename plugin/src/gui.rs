@@ -164,7 +164,7 @@ fn toggle(ui: &mut egui::Ui, on: bool, text: &str, color: Color32) -> egui::Resp
 // ---------------------------------------------------------------- top bar
 fn top_bar(ui: &mut egui::Ui, v: &View, engine: &Shared, st: &mut UiState) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("BeatPad").size(20.0).strong().color(ON));
+        ui.label(RichText::new("OUROBOROS BEATPAD").size(18.0).strong().color(ON));
         ui.separator();
 
         // transport
