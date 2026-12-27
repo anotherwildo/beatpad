@@ -1,6 +1,6 @@
 # Built on Fedora Copr. The version comes from pyproject.toml (see .copr/Makefile);
 # the fallback below is only used for a manual rpmbuild.
-%global fallback_version 0.4.0
+%global fallback_version 0.5.0
 
 Name:           beatpad
 Version:        %{?pkg_version}%{!?pkg_version:%{fallback_version}}
@@ -53,6 +53,12 @@ export QT_QPA_PLATFORM=offscreen
 %{_datadir}/icons/hicolor/scalable/apps/beatpad.svg
 
 %changelog
+* Sun Dec 27 2026 anotherwildo - 0.5.0-1
+- Now called Ouroboros BeatPad
+- Plays from any MIDI controller you tick, not only the MPD218
+- Import and export controller maps to share on williammaitland.net
+- macOS and Windows versions; ASIO on Windows
+
 * Sun Dec 20 2026 anotherwildo - 0.4.0-1
 - Help › Ask the Tutor: learn BeatPad with a local AI tutor through Ollama, answering
   from this app's manual (optional: it appears only while Ollama is running)
