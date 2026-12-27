@@ -1,7 +1,7 @@
 # BeatPad as a CLAP and VST3 plugin. Built on Fedora Copr from a source RPM
 # made by .copr/Makefile, which also bundles the Rust crates (Source1) so the
 # build itself needs no network. The version comes from plugin/Cargo.toml.
-%global fallback_version 0.3.0
+%global fallback_version 0.3.1
 # The plugin is stripped and has no useful debug info.
 %global debug_package %{nil}
 
@@ -63,6 +63,9 @@ cargo test --release --offline --frozen --lib
 %{_prefix}/lib/vst3/BeatPad.vst3
 
 %changelog
+* Sun Dec 27 2026 anotherwildo - 0.3.1-1
+- Saved sessions are the same whether Pattern was changed while playing or stopped (CLAP validator)
+
 * Sun Dec 27 2026 anotherwildo - 0.3.0-1
 - Shown as Ouroboros BeatPad in your DAW
 
