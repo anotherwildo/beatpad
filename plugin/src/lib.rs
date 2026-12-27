@@ -9,13 +9,34 @@ use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
 pub type Shared = Arc<Mutex<Engine>>;
 
+/// The Pattern parameter's latest value, and the one the engine has taken.
+/// A host can change the parameter without running the audio (a CLAP
+/// "flush"), so the change is also taken when the project is saved, and the
+/// saved project is the same either way.
+#[derive(Default)]
+pub struct PatternLink {
+    pub now: AtomicI32,
+    pub seen: AtomicI32,
+}
+
+impl PatternLink {
+    /// Hand a changed Pattern parameter to the engine (it switches at the end of the bar while playing).
+    pub fn apply(&self, e: &mut Engine) {
+        let now = self.now.load(Ordering::Relaxed);
+        if self.seen.swap(now, Ordering::Relaxed) != now {
+            e.queue_pattern((now - 1).max(0) as usize);
+        }
+    }
+}
+
 /// Saves the whole BeatPad project (the same JSON as the app's project
 /// files) inside the host's session.
-pub struct ProjectState(pub Shared);
+pub struct ProjectState(pub Shared, pub Arc<PatternLink>);
 
 impl<'a> PersistentField<'a, String> for ProjectState {
     fn set(&self, text: String) {
@@ -23,13 +44,18 @@ impl<'a> PersistentField<'a, String> for ProjectState {
             let sounds = compute_sounds(&p.kit);
             self.0.lock().set_project(p, sounds);
         }
+        // the parameters were restored first: the saved project already has their pattern
+        self.1.seen.store(self.1.now.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 
     fn map<F, R>(&self, f: F) -> R
     where
         F: Fn(&String) -> R,
     {
-        let text = self.0.lock().p.to_json();
+        let mut e = self.0.lock();
+        self.1.apply(&mut e);
+        let text = e.p.to_json();
+        drop(e);
         f(&text)
     }
 }
@@ -53,15 +79,17 @@ pub struct BeatPadParams {
 pub struct BeatPad {
     params: Arc<BeatPadParams>,
     engine: Shared,
-    last_pattern_param: i32,
+    link: Arc<PatternLink>,
 }
 
 impl Default for BeatPad {
     fn default() -> Self {
         let engine: Shared = Arc::new(Mutex::new(Engine::new(starter_project())));
+        let link = Arc::new(PatternLink { now: AtomicI32::new(1), seen: AtomicI32::new(1) });
+        let l2 = link.clone();
         let params = Arc::new(BeatPadParams {
             editor_state: EguiState::from_size(gui::WIDTH, gui::HEIGHT),
-            project: ProjectState(engine.clone()),
+            project: ProjectState(engine.clone(), link.clone()),
             master: FloatParam::new("Master", 0.8, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit(" %")
@@ -69,9 +97,10 @@ impl Default for BeatPad {
                 .with_string_to_value(formatters::s2v_f32_percentage()),
             pattern: IntParam::new("Pattern", 1, IntRange::Linear { min: 1, max: N_PATTERNS as i32 })
                 .with_value_to_string(Arc::new(|v| model::pattern_label((v - 1).max(0) as usize)))
-                .with_string_to_value(Arc::new(|s| model::parse_pattern(s).map(|n| n as i32 + 1))),
+                .with_string_to_value(Arc::new(|s| model::parse_pattern(s).map(|n| n as i32 + 1)))
+                .with_callback(Arc::new(move |v| l2.now.store(v, Ordering::Relaxed))),
         });
-        Self { params, engine, last_pattern_param: 1 }
+        Self { params, engine, link }
     }
 }
 
@@ -105,7 +134,9 @@ impl Plugin for BeatPad {
 
     fn initialize(&mut self, _layout: &AudioIOLayout, cfg: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
         self.engine.lock().set_sample_rate(cfg.sample_rate as f64);
-        self.last_pattern_param = self.params.pattern.value();
+        let v = self.params.pattern.value();
+        self.link.now.store(v, Ordering::Relaxed);
+        self.link.seen.store(v, Ordering::Relaxed);
         true
     }
 
@@ -125,11 +156,8 @@ impl Plugin for BeatPad {
         let master = self.params.master.smoothed.next_step(n as u32);
 
         let mut e = self.engine.lock();
-        let pp = self.params.pattern.value();
-        if pp != self.last_pattern_param {
-            self.last_pattern_param = pp;
-            e.queue_pattern((pp - 1).max(0) as usize);
-        }
+        self.link.now.store(self.params.pattern.value(), Ordering::Relaxed);
+        self.link.apply(&mut e);
         while let Some(ev) = ctx.next_event() {
             let at = |timing: u32| if playing { ppq.map(|p| p + timing as f64 * bps) } else { None };
             match ev {
@@ -160,7 +188,7 @@ impl Plugin for BeatPad {
 
 impl ClapPlugin for BeatPad {
     const CLAP_ID: &'static str = "net.williammaitland.beatpad";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("16-step drum machine for the Akai MPD218");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("16-step drum machine for any MIDI pad controller");
     const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
     const CLAP_SUPPORT_URL: Option<&'static str> = Some(Self::URL);
     const CLAP_FEATURES: &'static [ClapFeature] = &[
